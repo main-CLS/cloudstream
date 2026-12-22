@@ -9,6 +9,8 @@ import dev.g000sha256.tdl.TdlClient
 import dev.g000sha256.tdl.dto.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.collect
 import java.io.File
 import java.nio.ByteBuffer
@@ -16,13 +18,30 @@ import java.nio.ByteBuffer
 internal class UnsupportedVideo : Exception()
 
 internal object TelegramUpload {
+    // Only remuxing needs the large direct buffer. Native MP4s never wait for it.
+    private val remuxSlots = Semaphore(2)
+
+    fun height(source: File): Int = runCatching {
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(source.absolutePath)
+            reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+        } finally {
+            reader.release()
+        }
+    }.getOrDefault(0)
+
     /** HLS segments are usually TS. Repackage supported tracks without encoding them again. */
-    private suspend fun mp4(source: File): File {
+    suspend fun prepareVideo(source: File): File {
         if (source.inputStream().use { stream ->
                 val header = ByteArray(8)
                 stream.read(header) == 8 && String(header, 4, 4, Charsets.US_ASCII) == "ftyp"
             }) return source
-        val output = File(source.parentFile, source.nameWithoutExtension + "-video.mp4")
+        return remuxSlots.withPermit { remux(source) }
+    }
+
+    private suspend fun remux(source: File): File {
+        val output = File(File(source.parentFile, "video").apply { mkdirs() }, source.nameWithoutExtension + ".mp4")
         val input = MediaExtractor()
         try {
             input.setDataSource(source.absolutePath)
@@ -98,7 +117,7 @@ internal object TelegramUpload {
         check(client.getMe().checked().id == ownerId)
         val chat = client.createPrivateChat(ownerId, false).checked()
         val caption = FormattedText(captionText, emptyArray())
-        val file = if (video) mp4(source) else source
+        val file = source
         val content = if (video) videoContent(file, caption) else InputMessageDocument(
             InputDocument(InputFileLocal(file.absolutePath), null, true), caption)
         val receipts = Channel<Update>(Channel.UNLIMITED)

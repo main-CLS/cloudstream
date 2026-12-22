@@ -16,8 +16,7 @@ import com.lagradost.cloudstream3.ui.result.ResultEpisode
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.downloader.TransferPolicy
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import androidx.preference.PreferenceManager
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -36,8 +35,17 @@ internal data class Transfer(
     val next: Int = 0,
     val sent: Int = 0,
     val awaitingReceipt: Boolean = false,
-    val provider: String? = null
+    val provider: String? = null,
+    val requestedQuality: Int = selected?.quality ?: 0
 ) {
+    /** Only the first episode owns the link selected in the picker. */
+    fun split(): List<Transfer> {
+        if (episodes.size <= 1) return listOf(this)
+        return episodes.mapIndexed { index, episode ->
+            copy(episodes = listOf(episode), selected = selected.takeIf { index == 0 })
+        }
+    }
+
     fun save(path: File) {
         val atomic = AtomicFile(path)
         val data = Json.encodeToString(serializer(), this).toByteArray()
@@ -56,7 +64,6 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
     companion object {
         internal const val TAG = "cloudstream.telegram"
-        private val transfers = Semaphore(2)
         private val queueScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
         private fun root(context: Context) = File(context.noBackupFilesDir, "telegram-jobs").apply { mkdirs() }
@@ -72,22 +79,33 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
                         val owner = withTimeout(20000) {
                             checkNotNull(TelegramSession.loggedIn(app)).getMe().checked().id
                         }
-                        val request = OneTimeWorkRequestBuilder<TelegramWorker>()
-                            .addTag(TAG)
-                            .addTag("title:" + TelegramCaption.title(title, episodes.firstOrNull()).take(120))
-                            .addTag("queued:" + System.currentTimeMillis())
-                            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                            .setConstraints(Constraints.Builder()
-                                .setRequiredNetworkType(NetworkType.CONNECTED).build())
-                            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 20, TimeUnit.SECONDS)
-                            .build()
-                        // Provider headers and episode data do not belong in WorkManager's Data.
-                        val path = File(root(app), request.id.toString())
-                        Transfer(owner, episodes, link, title, uri, video, provider = provider).save(path)
+                        val jobs = Transfer(owner, episodes, link, title, uri, video, provider = provider).split()
+                        val root = root(app)
+                        val batchTime = System.currentTimeMillis()
+                        val requests = jobs.mapIndexed { index, job ->
+                            val label = TelegramCaption.withQuality(
+                                TelegramCaption.title(title, job.episodes.firstOrNull()), job.requestedQuality, 120
+                            )
+                            OneTimeWorkRequestBuilder<TelegramWorker>()
+                                .addTag(TAG)
+                                .addTag("title:$label")
+                                .addTag("queued:" + (batchTime - index))
+                                .apply {
+                                    if (index == 0) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                                }
+                                .setConstraints(Constraints.Builder()
+                                    .setRequiredNetworkType(NetworkType.CONNECTED).build())
+                                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 20, TimeUnit.SECONDS)
+                                .build()
+                        }
+                        // Persist independently so a retry, cancellation or slow mirror can't block the series.
                         try {
-                            WorkManager.getInstance(app).enqueue(request).result.get()
+                            requests.forEachIndexed { index, request ->
+                                jobs[index].save(File(root, request.id.toString()))
+                            }
+                            WorkManager.getInstance(app).enqueue(requests).result.get()
                         } catch (e: Exception) {
-                            path.delete()
+                            requests.forEach { AtomicFile(File(root, it.id.toString())).delete() }
                             throw e
                         }
                     }
@@ -106,6 +124,9 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
     private val notificationId = (id.hashCode() and 0x3fffffff) or 1
     private val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val lastProgress = AtomicLong(0)
+    private var lastBytes = 0L
+    private var lastPhase = 0
+    private var displayTitle: String? = null
     private val requestFile get() = File(root(context), id.toString())
 
     private fun notification(title: String, message: String, active: Boolean) =
@@ -117,16 +138,26 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
                     WorkManager.getInstance(context).createCancelPendingIntent(id))
             }
 
-    private fun progress(title: String, phase: Int, done: Long, total: Long) {
+    @Synchronized
+    private fun progress(title: String, phase: Int, done: Long, total: Long, bytes: Long = done) {
         val now = SystemClock.elapsedRealtime()
         val previous = lastProgress.get()
-        if (done > 0 && (now - previous < 800 || !lastProgress.compareAndSet(previous, now))) return
+        val changed = lastPhase != phase || displayTitle != title
+        val finished = total > 0 && done >= total
+        val elapsed = now - previous
+        if (!changed && !finished && elapsed < 1000L) return
+        val rate = if (changed || elapsed < 250 || bytes <= lastBytes) 0L else (bytes - lastBytes) * 1000 / elapsed
+        lastProgress.set(now)
+        lastBytes = bytes
+        lastPhase = phase
+        displayTitle = title
         val percent = TransferPolicy.percent(done, total)
+        fun size(value: Long) = android.text.format.Formatter.formatShortFileSize(context, value)
         val message = context.getString(phase) + when {
             total > 0 -> " · $percent%"
-            done > 0 -> " · " + android.text.format.Formatter.formatShortFileSize(context, done)
+            bytes > 0 -> " · " + size(bytes)
             else -> ""
-        }
+        } + if (rate > 0 && !finished) " · " + size(rate) + "/s" else ""
         setProgressAsync(workDataOf("title" to title.take(180), "message" to message,
             "percent" to if (total > 0) percent else -1))
         val note = notification(title, message, true).setProgress(100, percent, total <= 0)
@@ -142,7 +173,7 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
             if (manager.areNotificationsAllowed()) manager.notify(notificationId + 1,
                 notification(context.getString(R.string.tg_title), message, false).build())
         }
-        val output = workDataOf("message" to message)
+        val output = workDataOf("message" to message, "title" to displayTitle?.take(180))
         return if (success) Result.success(output) else Result.failure(output)
     }
 
@@ -159,14 +190,20 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "tg-$id")
         try {
-            try {
-                setForeground(getForegroundInfo())
-            } catch (e: Exception) {
+            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+            val key = context.getString(R.string.tg_parallel_key)
+            setProgress(workDataOf("message" to context.getString(R.string.tg_wait_slot)))
+            TransferPolicy.uploadSlots.run({ prefs.getInt(key, 6) }) {
                 ensureActive()
-                return@withContext if (runAttemptCount < 2) Result.retry()
-                    else finish(context.getString(R.string.tg_start_failed), false)
+                try {
+                    setForeground(getForegroundInfo())
+                } catch (e: Exception) {
+                    ensureActive()
+                    return@run if (runAttemptCount < 2) Result.retry()
+                        else finish(context.getString(R.string.tg_start_failed), false)
+                }
+                transfer(dir)
             }
-            transfers.withPermit { transfer(dir) }
         } catch (e: Exception) {
             ensureActive()
             if (runAttemptCount < 2 && (e is IOException || e is TimeoutCancellationException)) Result.retry()
@@ -199,25 +236,40 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
             dir.deleteRecursively()
             check(dir.mkdirs())
             val episode = job.episodes.getOrNull(index)
-            val title = TelegramCaption.title(job.title, episode)
-            val caption = TelegramSettings.caption(context, title, episode?.apiName ?: job.provider)
-            val label = if (count > 1) "(${index + 1}/$count) $title" else title
+            val base = TelegramCaption.title(job.title, episode)
+            val height = job.requestedQuality
+            val prefix = if (count > 1) "(" + (index + 1) + "/$count) " else ""
+            var label = prefix + TelegramCaption.withQuality(base, height)
             var sent = false
             var sending = false
             try {
-                progress(label, R.string.tg_downloading, 0, 0)
-                val source = TelegramDownload(context, limit) { done, total ->
+                val first = job.selected.takeIf { index == 0 }
+                progress(label, if (first == null && job.localUri == null) R.string.tg_resolving
+                    else R.string.tg_downloading, 0, 0)
+                val staged = TelegramDownload(context, limit, segmentProgress = { done, total, bytes ->
+                    progress(label, R.string.tg_downloading, done, total, bytes)
+                }) { done, total ->
                     progress(label, R.string.tg_downloading, done, total)
-                }.stage(dir, title, job.selected.takeIf { index == 0 }, episode,
-                    job.selected?.quality ?: 0, job.localUri)
-                if (source.length() == 0L) throw IOException()
-                if (source.length() > limit) throw FileTooLarge()
-                sending = true
-                progress(label, R.string.tg_uploading, 0, source.length())
+                }.stage(dir, base, first, episode, height, job.localUri)
+                if (staged.length() == 0L) throw IOException()
+                if (staged.length() > limit) throw FileTooLarge()
+                val actual = if (TelegramCaption.knownHeight(height)) height else TelegramUpload.height(staged)
+                val title = TelegramCaption.withQuality(base, actual)
+                label = prefix + title
+                val caption = TelegramSettings.caption(context, title, episode?.apiName ?: job.provider)
+                val name = TelegramCaption.withQuality(TransferPolicy.fileName(base), actual, 54)
+                val named = File(dir, name + "." + staged.extension)
+                val source = if (named == staged || staged.renameTo(named)) named else staged
+                if (job.video) progress(label, R.string.tg_processing, 0, 0)
+                val file = if (job.video) TelegramUpload.prepareVideo(source) else source
+                if (file.length() > limit) throw FileTooLarge()
+                progress(label, R.string.tg_uploading, 0, file.length())
                 job.copy(awaitingReceipt = true).save(requestFile)
+                sending = true
                 withTimeout(TimeUnit.HOURS.toMillis(5)) {
-                    TelegramUpload.send(td, job.account, source, caption, job.video) { done, total ->
-                        progress(label, R.string.tg_uploading, done, total)
+                    TelegramUpload.send(td, job.account, file, caption, job.video) { done, total ->
+                        progress(label, if (done >= total && total > 0) R.string.tg_confirming
+                            else R.string.tg_uploading, done, total)
                     }
                 }
                 sent = true

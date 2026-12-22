@@ -28,6 +28,7 @@ internal class FileTooLarge : Exception()
 internal class TelegramDownload(
     private val context: Context,
     private val limit: Long,
+    private val segmentProgress: ((Long, Long, Long) -> Unit)? = null,
     private val progress: (Long, Long) -> Unit
 ) {
     private val connections = VideoDownloadManager.maxConcurrentConnections(context).coerceIn(1, 8)
@@ -45,8 +46,10 @@ internal class TelegramDownload(
             isCasting = false, callback = { it.first?.let(links::add) }, subtitleCallback = {}
         )
         if (links.isEmpty()) throw IOException()
-        return TransferPolicy.matching(TransferPicker.variants(links), quality) { it.quality }
-            .ifEmpty { throw MissingQuality() }
+        // Try exact direct mirrors before spending time probing unrelated HLS playlists.
+        val direct = links.filter { it.type == ExtractorLinkType.VIDEO && it.quality == quality }
+        val playlists = links.filter { it.type == ExtractorLinkType.M3U8 }
+        return direct + playlists
     }
 
     suspend fun stage(dir: File, title: String, first: ExtractorLink?, episode: ResultEpisode?,
@@ -105,10 +108,18 @@ internal class TelegramDownload(
         if (first != null) trySource(first)?.let { return it }
         if (episode != null) {
             val refreshed = withTimeoutOrNull(60_000L) { links(episode, quality) } ?: throw IOException()
-            for (link in refreshed) {
+            for (link in refreshed.filter { it.type == ExtractorLinkType.VIDEO }) {
                 if (first != null && link.url == first.url && link.headers == first.headers && last is FileTooLarge) continue
                 trySource(link)?.let { return it }
             }
+            val playlists = refreshed.filter { it.type == ExtractorLinkType.M3U8 }
+            for (group in playlists.chunked(4)) {
+                val variants = TransferPicker.variants(group)
+                for (link in variants.filter { it.quality == quality }) {
+                    trySource(link)?.let { return it }
+                }
+            }
+            if (last == null) throw MissingQuality()
         }
         throw last ?: IOException()
     }
@@ -180,7 +191,8 @@ internal class TelegramDownload(
                 if (size > limit) throw FileTooLarge()
                 if (index + connections < segments.size) window.addLast(segment(index + connections))
                 output.write(data)
-                progress(index + 1L, segments.size.toLong())
+                segmentProgress?.invoke(index + 1L, segments.size.toLong(), size)
+                    ?: progress(index + 1L, segments.size.toLong())
             }
         }
     }
