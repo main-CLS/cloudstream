@@ -6,15 +6,18 @@ import kotlinx.coroutines.flow.update
 
 /** Shared across workers. A cancelled waiter never consumes a slot. */
 internal class UploadSlots {
-    private val used = MutableStateFlow(0)
-    val active get() = used.value
+    private data class State(val limit: Int = 6, val active: Int = 0)
+    private val state = MutableStateFlow(State())
+    val active get() = state.value.active
 
-    suspend fun <T> run(limit: () -> Int, block: suspend () -> T): T {
+    fun resize(limit: Int) = state.update { it.copy(limit = limit.coerceIn(1, 50)) }
+
+    suspend fun <T> run(block: suspend () -> T): T {
         while (true) {
-            val count = used.first { it < limit().coerceIn(1, 50) }
-            if (used.compareAndSet(count, count + 1)) break
+            val before = state.first { it.active < it.limit }
+            if (state.compareAndSet(before, before.copy(active = before.active + 1))) break
         }
-        return try { block() } finally { used.update { it - 1 } }
+        return try { block() } finally { state.update { it.copy(active = it.active - 1) } }
     }
 }
 

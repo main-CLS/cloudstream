@@ -67,7 +67,20 @@ class ExceptionHandler(
     }
 }
 
-class CloudStreamApp : Application(), SingletonImageLoader.Factory {
+class CloudStreamApp : Application(), SingletonImageLoader.Factory, androidx.work.Configuration.Provider {
+    override val workManagerConfiguration: androidx.work.Configuration by lazy {
+        androidx.work.Configuration.Builder().setMaxSchedulerLimit(50).build()
+    }
+
+    private val transferSettings = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        if (key == getString(R.string.tg_parallel_key)) {
+            com.lagradost.cloudstream3.utils.downloader.TransferPolicy.uploadSlots.resize(prefs.getInt(key, 6))
+        }
+        if (key == getString(R.string.download_parallel_key) &&
+            com.lagradost.cloudstream3.services.DownloadQueueService.isRunning) {
+            com.lagradost.cloudstream3.utils.downloader.DownloadQueueManager.forceRefreshQueue()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -84,6 +97,11 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory {
         }
 
         AppDebug.isDebug = BuildConfig.DEBUG
+        val preferences = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+        preferences.registerOnSharedPreferenceChangeListener(transferSettings)
+        com.lagradost.cloudstream3.utils.downloader.TransferPolicy.uploadSlots.resize(
+            preferences.getInt(getString(R.string.tg_parallel_key), 6)
+        )
     }
 
     override fun attachBaseContext(base: Context?) {

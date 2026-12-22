@@ -19,6 +19,63 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 
 class TransferPolicyTest {
+    @Test fun qualitySuffixUsesPixelsAndSurvivesLongNames() {
+        for (q in listOf(360, 480, 720, 1080, 2160)) {
+            val name = TelegramCaption.withQuality("Series · S2E4", q)
+            assertEquals("Series · S2E4 · " + q + "p", name)
+            assertEquals(name, TelegramCaption.withQuality(name, q))
+            val long = TelegramCaption.withQuality("🎬".repeat(300), q, 54)
+            assertTrue(long.endsWith(" " + q + "p"))
+            assertTrue(long.length <= 54)
+            assertFalse(long.substringBefore(" · ").last().isHighSurrogate())
+        }
+        assertEquals("Movie", TelegramCaption.withQuality("Movie", 400))
+        assertEquals("Movie", TelegramCaption.withQuality("Movie", 0))
+    }
+
+    @Test fun parallelQueueHasFiftySlotsAndReleasesOnCancellation() = runBlocking {
+        val slots = com.lagradost.cloudstream3.utils.downloader.UploadSlots()
+        slots.resize(100)
+        val started = AtomicInteger()
+        val gate = CompletableDeferred<Unit>()
+        val jobs = List(100) {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                slots.run {
+                    started.incrementAndGet()
+                    gate.await()
+                }
+            }
+        }
+        assertEquals(50, started.get())
+        assertEquals(50, slots.active)
+        jobs.last().cancelAndJoin()
+        jobs.first().cancelAndJoin()
+        yield()
+        assertEquals(51, started.get())
+        gate.complete(Unit)
+        jobs.joinAll()
+        assertEquals(99, started.get())
+        assertEquals(0, slots.active)
+        slots.resize(1)
+        val pause = CompletableDeferred<Unit>()
+        val a = launch(start = CoroutineStart.UNDISPATCHED) { slots.run { pause.await() } }
+        val b = launch(start = CoroutineStart.UNDISPATCHED) { slots.run { pause.await() } }
+        assertEquals(1, slots.active)
+        slots.resize(2)
+        yield()
+        assertEquals(2, slots.active)
+        pause.complete(Unit)
+        joinAll(a, b)
+        assertEquals(0, slots.active)
+    }
+
+    @Test fun parallelMediaLimitsConnectionsWhenManyTransfersAreActive() {
+        assertEquals(10, TransferPolicy.connections(10, 1))
+        assertEquals(2, TransferPolicy.connections(10, 8))
+        assertEquals(1, TransferPolicy.connections(10, 100))
+        assertEquals(1, TransferPolicy.connections(0, 0))
+    }
+
     @Test fun onlyNewerStableForkApksAreUpdates() {
         val repo = com.lagradost.cloudstream3.ui.settings.GithubReleases
         for (name in listOf("4.9.2", "4.9.3", "4.8.90", "4.10.0-beta", "v4.11.0")) {
@@ -80,6 +137,13 @@ class TransferPolicyTest {
         assertNull(Json.decodeFromString(DownloadObjects.DownloadQueueItem.serializer(), legacy).requestedQuality)
         val transfer = Transfer(123L, (1..110).map { first.copy(id = it, episode = it) },
             link, "Example", null, true, 8, 7, true)
+        val jobs = transfer.copy(next = 0, sent = 0, awaitingReceipt = false).split()
+        assertEquals(110, jobs.size)
+        assertEquals(110, jobs.map { it.episodes.single().id }.distinct().size)
+        assertEquals(1, jobs.count { it.selected != null })
+        assertTrue(jobs.all { it.requestedQuality == 1080 })
+        val later = Json.encodeToString(Transfer.serializer(), jobs.last())
+        assertEquals(1080, Json.decodeFromString(Transfer.serializer(), later).requestedQuality)
         val data = Json.encodeToString(Transfer.serializer(), transfer)
         val restored = Json.decodeFromString(Transfer.serializer(), data)
         assertTrue(data.length > 10240)

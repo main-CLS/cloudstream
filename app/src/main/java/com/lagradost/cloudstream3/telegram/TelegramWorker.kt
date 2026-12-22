@@ -16,7 +16,6 @@ import com.lagradost.cloudstream3.ui.result.ResultEpisode
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.downloader.TransferPolicy
 import kotlinx.coroutines.*
-import androidx.preference.PreferenceManager
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -203,10 +202,8 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "tg-$id")
         try {
-            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            val key = context.getString(R.string.tg_parallel_key)
             setProgress(workDataOf("message" to context.getString(R.string.tg_wait_slot)))
-            TransferPolicy.uploadSlots.run({ prefs.getInt(key, 6) }) {
+            TransferPolicy.uploadSlots.run {
                 ensureActive()
                 try {
                     setForeground(getForegroundInfo())
