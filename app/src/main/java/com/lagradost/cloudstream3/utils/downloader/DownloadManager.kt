@@ -2074,7 +2074,7 @@ object VideoDownloadManager {
                 generator.generateLinks(
                     offset = 0,
                     isCasting = false,
-                    clearCache = false,
+                    clearCache = true,
                     sourceTypes = LOADTYPE_INAPP_DOWNLOAD,
                     callback = {
                         it.first?.let { link ->

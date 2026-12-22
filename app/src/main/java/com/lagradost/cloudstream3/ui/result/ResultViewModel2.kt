@@ -1285,22 +1285,30 @@ class ResultViewModel2 : ViewModel() {
         }
         try {
             updatePage()
-            tempGenerator.generateLinks(
-                clearCache,
-                sourceTypes = sourceTypes,
-                callback = { (link, _) ->
-                    if (link != null) {
-                        links += link
+            suspend fun collectLinks() {
+                tempGenerator.generateLinks(
+                    clearCache,
+                    sourceTypes = sourceTypes,
+                    callback = { (link, _) ->
+                        if (link != null) {
+                            links += link
+                            updatePage()
+                        }
+                    },
+                    subtitleCallback = { sub ->
+                        subs += sub
                         updatePage()
-                    }
-                },
-                subtitleCallback = { sub ->
-                    subs += sub
-                    updatePage()
-                },
-                isCasting = isCasting,
-                offset = 0
-            )
+                    },
+                    isCasting = isCasting,
+                    offset = 0
+                )
+            }
+            if (sourceTypes == LOADTYPE_INAPP_DOWNLOAD) {
+                // Keep any mirrors already found if another extractor stalls.
+                kotlinx.coroutines.withTimeoutOrNull(60_000L) { collectLinks() }
+            } else {
+                collectLinks()
+            }
         } catch (_: CancellationException) {
             // Do nothing
         } catch (e: Exception) {
@@ -1327,7 +1335,8 @@ class ResultViewModel2 : ViewModel() {
         val response = currentResponse ?: return
         val host = activity ?: return
         fun resolve() {
-            loadLinks(first, isVisible = true, sourceTypes = LOADTYPE_INAPP_DOWNLOAD) { result ->
+            // Signed media URLs can expire sooner than the player cache.
+            loadLinks(first, isVisible = true, sourceTypes = LOADTYPE_INAPP_DOWNLOAD, clearCache = true) { result ->
                 main {
                     if (host.isFinishing || host.isDestroyed || response !== currentResponse) return@main
                     TransferPicker.show(host, episodes, result.links, response.name,
