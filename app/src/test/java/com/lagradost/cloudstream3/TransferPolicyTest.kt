@@ -1,0 +1,138 @@
+package com.lagradost.cloudstream3
+
+import com.lagradost.cloudstream3.telegram.Transfer
+import com.lagradost.cloudstream3.telegram.TransferPicker
+import com.lagradost.cloudstream3.ui.result.ResultEpisode
+import com.lagradost.cloudstream3.ui.result.VideoWatchState
+import com.lagradost.cloudstream3.utils.downloader.DownloadObjects
+import kotlinx.serialization.json.Json
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.downloader.TransferPolicy
+import com.lagradost.cloudstream3.utils.downloader.VideoDownloadManager
+import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
+
+class TransferPolicyTest {
+    @Test fun exactBatchQualityNeverFallsBack() {
+        val qualities = listOf(2160, 720, 480, 720)
+        assertEquals(listOf(720, 720), TransferPolicy.matching(qualities, 720) { it })
+        assertTrue(TransferPolicy.matching(qualities, 1080) { it }.isEmpty())
+        assertEquals(qualities, TransferPolicy.matching(qualities, null) { it })
+    }
+
+    @Test fun largeProgressAndUntrustedTitles() {
+        assertEquals(50, TransferPolicy.percent(2147483648L, 4294967296L))
+        assertEquals(0, TransferPolicy.percent(120, 0))
+        assertEquals(100, TransferPolicy.percent(110, 100))
+        assertFalse(TransferPolicy.fileName("../../season/episode.mp4").contains('/'))
+        assertEquals("CloudStream", TransferPolicy.fileName("..."))
+    }
+
+    @Test fun rangesAreInclusiveAndRejectWrongOffsets() {
+        assertEquals("bytes=10-19", TransferPolicy.range(10, 20))
+        assertEquals("bytes=20-", TransferPolicy.range(20, null))
+        assertTrue(TransferPolicy.accepts(0, 200, null))
+        assertFalse(TransferPolicy.accepts(65536, 200, null))
+        assertTrue(TransferPolicy.accepts(65536, 206, "bytes 65536-74536/80000"))
+        assertFalse(TransferPolicy.accepts(65536, 206, "bytes 0-65536/80000"))
+        assertFalse(TransferPolicy.accepts(0, 503, null))
+    }
+
+    @Test fun restoreLargeSeriesAndOldDownloadQueue() = runBlocking {
+        val first = ResultEpisode("Example", null, null, 1, 1, 1, "data", "provider", 1, 0,
+            0, 0, null, null, false, TvType.TvSeries, 71, VideoWatchState.None)
+        val link = newExtractorLink("Test", "Mirror", "https://example.org/file", ExtractorLinkType.VIDEO) {
+            quality = 1080
+            headers = mapOf("test" to "value")
+        }
+        val item = DownloadObjects.DownloadQueueItem(first, false, "Example", TvType.TvSeries,
+            null, "provider", 71, "https://example.org/")
+        val legacy = Json.encodeToString(DownloadObjects.DownloadQueueItem.serializer(), item)
+        assertFalse(legacy.contains("requestedQuality"))
+        assertNull(Json.decodeFromString(DownloadObjects.DownloadQueueItem.serializer(), legacy).requestedQuality)
+        val transfer = Transfer(123L, (1..110).map { first.copy(id = it, episode = it) },
+            link, "Example", null, true, 8, 7, true)
+        val data = Json.encodeToString(Transfer.serializer(), transfer)
+        val restored = Json.decodeFromString(Transfer.serializer(), data)
+        assertTrue(data.length > 10240)
+        assertEquals(110, restored.episodes.size)
+        assertEquals(8, restored.next)
+        assertTrue(restored.awaitingReceipt)
+        assertEquals(1080, restored.selected?.quality)
+        assertEquals("value", restored.selected?.headers?.get("test"))
+        assertEquals(123L, restored.account)
+    }
+
+    @Test fun parallelDownloadAndTruncatedLastRange() = runBlocking {
+        val payload = ByteArray(174019) { (it * 37).toByte() }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = AtomicInteger()
+        server.createContext("/") { call ->
+            call.responseHeaders.add("Accept-Ranges", "bytes")
+            if (call.requestMethod == "HEAD") {
+                call.responseHeaders.add("Content-Length", payload.size.toString())
+                call.sendResponseHeaders(200, -1)
+                call.close()
+            } else {
+                val range = call.requestHeaders.getFirst("Range").removePrefix("bytes=")
+                val start = range.substringBefore("-").toInt()
+                val end = range.substringAfter("-").toInt()
+                val last = if (end == payload.lastIndex && start == 163840) end - 900 else end
+                requests.incrementAndGet()
+                call.responseHeaders.add("Content-Range", "bytes $start-$last/${payload.size}")
+                call.sendResponseHeaders(206, last - start + 1L)
+                call.responseBody.use { it.write(payload, start, last - start + 1) }
+            }
+        }
+        server.start()
+        try {
+            val stream = VideoDownloadManager.streamLazy("http://127.0.0.1:${server.address.port}/data",
+                emptyMap(), "", 0, chuckSize = 32768)
+            val result = ByteArray(payload.size)
+            (0 until stream.size).map { index ->
+                launch(Dispatchers.IO) {
+                    assertTrue(stream.resolveSafe(index, buffer = ByteArray(stream.bufferSize)) { part ->
+                        part.bytes.copyInto(result, part.startByte.toInt(), 0, part.size.toInt())
+                    })
+                }
+            }.joinAll()
+            assertEquals(7, requests.get())
+            assertArrayEquals(payload, result)
+            assertFalse(stream.resolveSafe(0, buffer = ByteArray(stream.bufferSize)) {
+                throw java.io.IOException("Simulated disk full")
+            })
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test fun hlsMasterExposesActualChoicesAndPreservesHeaders() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/master.m3u8") { call ->
+            val body = """#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720
+720.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1920x1080
+1080.m3u8
+""".toByteArray()
+            call.sendResponseHeaders(200, body.size.toLong())
+            call.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val source = newExtractorLink("test", "host", "http://127.0.0.1:${server.address.port}/master.m3u8",
+                ExtractorLinkType.M3U8) { headers = mapOf("X-Test" to "yes") }
+            val choices = TransferPicker.variants(listOf(source))
+            assertEquals(listOf(1080, 720), choices.map { it.quality })
+            assertTrue(choices.last().url.endsWith("/720.m3u8"))
+            assertEquals(source.headers, choices.last().headers)
+        } finally {
+            server.stop(0)
+        }
+    }
+}

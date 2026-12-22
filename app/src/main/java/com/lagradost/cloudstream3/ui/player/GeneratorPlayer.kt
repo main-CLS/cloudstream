@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream3.ui.player
 
+import com.lagradost.cloudstream3.telegram.TransferPicker
+import com.lagradost.cloudstream3.telegram.TelegramSettings
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Dialog
@@ -2492,6 +2494,17 @@ class GeneratorPlayer : FullScreenPlayer() {
             exitPlayer()
         }
 
+        playerBinding?.playerTelegram?.setOnClickListener {
+            val host = activity ?: return@setOnClickListener
+            val episode = currentMeta as? ResultEpisode
+            val offline = (currentSelectedLink?.second ?: (currentMeta as? ExtractorUri))
+                ?.uri?.takeIf { it != android.net.Uri.EMPTY }
+            val links = viewModel.state.links.mapNotNull { it.first }
+            val title = getPlayerVideoTitle().ifBlank { currentSelectedLink?.first?.name ?: "CloudStream" }
+            TelegramSettings.open(host) {
+                TransferPicker.show(host, listOfNotNull(episode), links, title, offline?.toString())
+            }
+        }
         playerBinding?.downloadHeader?.setOnClickListener {
             it?.isVisible = false
         }

@@ -60,6 +60,7 @@ object DownloadObjects {
         @JsonProperty("resultUrl") @SerialName("resultUrl") val resultUrl: String,
         @JsonProperty("links") @SerialName("links") val links: List<ExtractorLink>? = null,
         @JsonProperty("subs") @SerialName("subs") val subs: List<SubtitleData>? = null,
+        @JsonProperty("requestedQuality") @SerialName("requestedQuality") val requestedQuality: Int? = null,
     ) {
         fun toWrapper(): DownloadQueueWrapper {
             return DownloadQueueWrapper(null, this)

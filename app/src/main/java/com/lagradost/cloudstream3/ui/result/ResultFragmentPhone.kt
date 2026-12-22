@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream3.ui.result
 
+import com.lagradost.cloudstream3.telegram.TelegramSettings
 import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.Intent
@@ -154,6 +155,12 @@ open class ResultFragmentPhone : BaseFragment<FragmentResultSwipeBinding>(
 
     /** Clear all the items in the queue and dispatch them to the viewmodel in order */
     private fun processPendingActions() = viewModel.viewModelScope.launchSafe {
+        if (pendingPathActions.size > 1 && pendingPathActions.all { it.first == ACTION_DOWNLOAD_EPISODE }) {
+            val batch = pendingPathActions.map { it.second }
+            pendingPathActions.clear()
+            viewModel.chooseTransfer(batch, telegram = false)
+            return@launchSafe
+        }
         while (!pendingPathActions.isEmpty()) {
             try {
                 val (action, data) = pendingPathActions.pop()
@@ -826,6 +833,8 @@ open class ResultFragmentPhone : BaseFragment<FragmentResultSwipeBinding>(
                 resultBatchDownloadButton.isVisible =
                     episodes is Resource.Success && episodes.value.isNotEmpty()
 
+                telegramBatch.isVisible = resultBatchDownloadButton.isVisible &&
+                    viewModel.currentRepo?.api?.hasDownloadSupport == true
                 if (episodes is Resource.Success) {
                     (resultEpisodes.adapter as? EpisodeAdapter)?.submitList(episodes.value)
 
@@ -846,34 +855,26 @@ open class ResultFragmentPhone : BaseFragment<FragmentResultSwipeBinding>(
                         true
                     }
 
-                    resultBatchDownloadButton.setOnClickListener { view ->
-                        val episodeStart =
-                            episodes.value.firstOrNull()?.episode ?: return@setOnClickListener
-                        val episodeEnd =
-                            episodes.value.lastOrNull()?.episode ?: return@setOnClickListener
-
-                        val episodeRange = if (episodeStart == episodeEnd) {
-                            episodeStart.toString()
-                        } else {
-                            txt(
-                                R.string.episodes_range,
-                                episodeStart,
-                                episodeEnd
-                            ).asString(view.context)
+                    fun chooseRange(telegram: Boolean) {
+                        val shown = episodes.value
+                        val all = viewModel.seriesEpisodes()
+                        val options = buildList {
+                            add(getString(R.string.tg_range, shown.firstOrNull()?.episode ?: 0,
+                                shown.lastOrNull()?.episode ?: 0))
+                            if (all.size > shown.size) add(getString(R.string.tg_series, all.size))
                         }
-
-                        val rangeMessage = txt(
-                            R.string.download_episode_range,
-                            episodeRange
-                        ).asString(view.context)
-
-                        AlertDialog.Builder(view.context, R.style.AlertDialogCustom)
-                            .setTitle(R.string.download_all)
-                            .setMessage(rangeMessage)
-                            .setPositiveButton(R.string.yes) { _, _ ->
-                                requirePathForActions(episodes.value.map { ACTION_DOWNLOAD_EPISODE to it })
+                        AlertDialog.Builder(requireContext(), R.style.AlertDialogCustom)
+                            .setTitle(if (telegram) R.string.tg_batch else R.string.download_all)
+                            .setItems(options.toTypedArray()) { _, index ->
+                                val selected = if (index == 0) shown else all
+                                if (telegram) viewModel.chooseTransfer(selected, telegram = true)
+                                else requirePathForActions(selected.map { ACTION_DOWNLOAD_EPISODE to it })
                             }
-                            .setNegativeButton(R.string.cancel) { _, _ -> }.show()
+                            .setNegativeButton(R.string.cancel, null).show()
+                    }
+                    resultBatchDownloadButton.setOnClickListener { chooseRange(false) }
+                    telegramBatch.setOnClickListener {
+                        TelegramSettings.open(requireActivity()) { if (isAdded) chooseRange(true) }
                     }
                 }
             }
@@ -885,7 +886,9 @@ open class ResultFragmentPhone : BaseFragment<FragmentResultSwipeBinding>(
                 downloadButton.isVisible =
                     data is Resource.Success && viewModel.currentRepo?.api?.hasDownloadSupport == true
 
+                telegramMovie.isVisible = downloadButton.isVisible
                 (data as? Resource.Success)?.value?.let { (text, ep) ->
+                    telegramMovie.setOnClickListener { viewModel.chooseTransfer(listOf(ep), true) }
                     resultPlayMovie.setText(text)
                     resultPlayMovie.setOnClickListener {
                         viewModel.handleAction(

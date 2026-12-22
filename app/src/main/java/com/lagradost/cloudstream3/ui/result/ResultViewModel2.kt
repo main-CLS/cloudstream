@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream3.ui.result
 
+import com.lagradost.cloudstream3.telegram.TransferPicker
+import com.lagradost.cloudstream3.telegram.TelegramSettings
 import android.app.Activity
 import android.content.Context
 import android.content.DialogInterface
@@ -1274,8 +1276,8 @@ class ResultViewModel2 : ViewModel() {
     ): LinkLoadingResult {
         val tempGenerator = RepoLinkGenerator(listOf(result))
 
-        val links: MutableSet<ExtractorLink> = mutableSetOf()
-        val subs: MutableSet<SubtitleData> = mutableSetOf()
+        val links = java.util.Collections.synchronizedSet(mutableSetOf<ExtractorLink>())
+        val subs = java.util.Collections.synchronizedSet(mutableSetOf<SubtitleData>())
         fun updatePage() {
             if (isVisible && isActive) {
                 _loadedLinks.postValue(LinkProgress(links.size, subs.size))
@@ -1312,6 +1314,43 @@ class ResultViewModel2 : ViewModel() {
             sortSubs(subs),
             HashMap(currentResponse?.syncData ?: emptyMap())
         )
+    }
+
+    fun seriesEpisodes(): List<ResultEpisode> = currentEpisodes.entries
+        .filter { it.key.dubStatus == currentIndex?.dubStatus }
+        .sortedBy { it.key.season }
+        .flatMap { it.value }
+        .distinctBy { it.id }
+
+    fun chooseTransfer(episodes: List<ResultEpisode>, telegram: Boolean) {
+        val first = episodes.firstOrNull() ?: return
+        val response = currentResponse ?: return
+        val host = activity ?: return
+        fun resolve() {
+            loadLinks(first, isVisible = true, sourceTypes = LOADTYPE_INAPP_DOWNLOAD) { result ->
+                main {
+                    if (host.isFinishing || host.isDestroyed || response !== currentResponse) return@main
+                    TransferPicker.show(host, episodes, result.links, response.name,
+                        download = if (telegram) null else { firstLinks ->
+                            ioSafe {
+                                val selected = firstLinks.first()
+                                episodes.forEachIndexed { index, episode ->
+                                    DownloadQueueManager.addToQueue(
+                                        DownloadObjects.DownloadQueueItem(
+                                            episode, response.isMovie(), response.name, response.type,
+                                            response.posterUrl, response.apiName, response.getId(), response.url,
+                                            if (index == 0) firstLinks else null,
+                                            if (index == 0) result.subs else null,
+                                            requestedQuality = selected.quality
+                                        ).toWrapper()
+                                    )
+                                }
+                            }
+                        })
+                }
+            }
+        }
+        if (telegram) TelegramSettings.open(host) { resolve() } else resolve()
     }
 
     fun handleAction(click: EpisodeClickEvent) =
@@ -1374,7 +1413,8 @@ class ResultViewModel2 : ViewModel() {
                 options.add(txt(R.string.episode_action_play_in_app) to ACTION_PLAY_EPISODE_IN_PLAYER)
                 options.addAll(
                     listOf(
-                        txt(R.string.episode_action_auto_download) to ACTION_DOWNLOAD_EPISODE,
+                        txt(R.string.download_quality_prompt) to ACTION_DOWNLOAD_EPISODE,
+                        txt(R.string.tg_upload) to ACTION_TELEGRAM,
                         txt(R.string.episode_action_download_mirror) to ACTION_DOWNLOAD_MIRROR,
                         txt(R.string.episode_action_download_subtitle) to ACTION_DOWNLOAD_EPISODE_SUBTITLE_MIRROR,
                         txt(R.string.episode_action_reload_links) to ACTION_RELOAD_EPISODE,
@@ -1472,48 +1512,8 @@ class ResultViewModel2 : ViewModel() {
                 showToast(R.string.play_episode_toast, Toast.LENGTH_SHORT)
             }
 
-            ACTION_DOWNLOAD_EPISODE -> {
-                val response = currentResponse ?: return
-                DownloadQueueManager.addToQueue(
-                    DownloadObjects.DownloadQueueItem(
-                        click.data,
-                        response.isMovie(),
-                        response.name,
-                        response.type,
-                        response.posterUrl,
-                        response.apiName,
-                        response.getId(),
-                        response.url,
-                    ).toWrapper()
-                )
-            }
-
-            ACTION_DOWNLOAD_MIRROR -> {
-                val response = currentResponse ?: return
-                acquireSingleLink(
-                    click.data,
-                    LOADTYPE_INAPP_DOWNLOAD,
-                    txt(R.string.episode_action_download_mirror)
-                ) { (result, index) ->
-                    DownloadQueueManager.addToQueue(
-                        DownloadObjects.DownloadQueueItem(
-                            click.data,
-                            response.isMovie(),
-                            response.name,
-                            response.type,
-                            response.posterUrl,
-                            response.apiName,
-                            response.getId(),
-                            response.url,
-                            listOf(result.links[index]),
-                            result.subs,
-                        ).toWrapper()
-                    )
-                    showToast(
-                        R.string.download_started,
-                        Toast.LENGTH_SHORT
-                    )
-                }
+            ACTION_DOWNLOAD_EPISODE, ACTION_DOWNLOAD_MIRROR, ACTION_TELEGRAM -> {
+                chooseTransfer(listOf(click.data), click.action == ACTION_TELEGRAM)
             }
 
             ACTION_RELOAD_EPISODE -> {

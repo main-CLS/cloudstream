@@ -1110,17 +1110,31 @@
                             android:id="@+id/player_sources_btt"
                             style="@style/VideoButtonTV"
                             android:nextFocusLeft="@id/player_subtitle_offset_btt"
-                            android:nextFocusRight="@id/player_tracks_btt"
+                            android:nextFocusRight="@id/player_telegram"
                             android:nextFocusUp="@id/player_pause_play"
                             android:nextFocusDown="@id/player_tracks_btt"
 
                             android:text="@string/video_source"
                             app:icon="@drawable/ic_baseline_playlist_play_24" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/player_tracks_btt"
-                            style="@style/VideoButtonTV"
+                        <ImageButton
+                            android:id="@+id/player_telegram"
                             android:nextFocusLeft="@id/player_sources_btt"
+                            android:nextFocusRight="@id/player_tracks_btt"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:layout_gravity="center_vertical"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/tg_upload"
+                            android:padding="8dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_telegram_upload"
+                            android:focusable="true"
+                            app:tint="@android:color/white" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/player_tracks_btt"
+                            style="@style/VideoButtonTV"
+                            android:nextFocusLeft="@id/player_telegram"
                             android:nextFocusRight="@id/player_compressor_btt"
                             android:nextFocusUp="@id/player_pause_play"
                             android:nextFocusDown="@id/player_compressor_btt"

@@ -736,12 +736,31 @@
                                     android:focusable="true"
                                     android:layout_width="match_parent" />-->
 
-                            <com.lagradost.cloudstream3.ui.download.button.DownloadButton
-                                android:id="@+id/download_button"
+                            <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="5dp"
-                                app:download_layout="@layout/download_button_layout" />
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+                                <com.lagradost.cloudstream3.ui.download.button.DownloadButton
+                                    android:id="@+id/download_button"
+                                    android:layout_width="0dp"
+                                    android:layout_weight="1"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="5dp"
+                                    app:download_layout="@layout/download_button_layout" />
+                                <ImageButton
+                                    android:id="@+id/telegram_movie"
+                                    android:layout_width="48dp"
+                                    android:layout_height="48dp"
+                                    android:layout_gravity="center_vertical"
+                                    android:background="?selectableItemBackgroundBorderless"
+                                    android:contentDescription="@string/tg_upload"
+                                    android:padding="10dp"
+                                    android:scaleType="fitCenter"
+                                    android:src="@drawable/ic_telegram_upload"
+                                    android:visibility="gone"
+                                    app:tint="?attr/textColor" />
+                            </LinearLayout>
 
                             <!--<androidx.core.widget.ContentLoadingProgressBar
                                     android:layout_width="match_parent"
@@ -862,6 +881,18 @@
                                     tools:visibility="visible">
 
                                 </ImageView>
+                                <ImageButton
+                                    android:id="@+id/telegram_batch"
+                                    android:layout_width="40dp"
+                                    android:layout_height="40dp"
+                                    android:layout_gravity="center_vertical"
+                                    android:background="?selectableItemBackgroundBorderless"
+                                    android:contentDescription="@string/tg_batch"
+                                    android:padding="8dp"
+                                    android:scaleType="fitCenter"
+                                    android:src="@drawable/ic_telegram_upload"
+                                    android:visibility="gone"
+                                    app:tint="?attr/textColor" />
                                 <TextView
                                     android:id="@+id/result_episodes_text"
                                     android:layout_width="wrap_content"

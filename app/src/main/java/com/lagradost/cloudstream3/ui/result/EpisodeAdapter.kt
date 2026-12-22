@@ -47,6 +47,7 @@ const val ACTION_PLAY_EPISODE_IN_PLAYER = 1
 const val ACTION_CHROME_CAST_EPISODE = 4
 const val ACTION_CHROME_CAST_MIRROR = 5
 
+const val ACTION_TELEGRAM = 20
 const val ACTION_DOWNLOAD_EPISODE = 6
 const val ACTION_DOWNLOAD_MIRROR = 7
 
@@ -156,6 +157,10 @@ class EpisodeAdapter(
                         episodeHolder.setPadding(0)
                     }
 
+                    telegramButton.isVisible = hasDownloadSupport
+                    telegramButton.setOnClickListener {
+                        clickCallback(EpisodeClickEvent(position, ACTION_TELEGRAM, item))
+                    }
                     downloadButton.isVisible = hasDownloadSupport
                     downloadButton.setDefaultClickListener(
                         DownloadObjects.DownloadEpisodeCached(
@@ -377,6 +382,10 @@ class EpisodeAdapter(
                 }
 
                 binding.apply {
+                    telegramButton.isVisible = hasDownloadSupport
+                    telegramButton.setOnClickListener {
+                        clickCallback(EpisodeClickEvent(position, ACTION_TELEGRAM, item))
+                    }
                     downloadButton.isVisible = hasDownloadSupport
                     downloadButton.setDefaultClickListener(
                         DownloadObjects.DownloadEpisodeCached(

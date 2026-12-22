@@ -6,6 +6,11 @@
         android:title="@string/pref_category_accounts">
 
         <Preference
+            android:icon="@drawable/ic_telegram_upload"
+            android:key="@string/tg_key"
+            android:title="@string/tg_title" />
+
+        <Preference
             android:icon="@drawable/mal_logo"
             android:key="@string/mal_key" />
 

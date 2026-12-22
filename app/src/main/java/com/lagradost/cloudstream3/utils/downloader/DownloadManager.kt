@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream3.utils.downloader
 
 
+import com.lagradost.cloudstream3.telegram.TransferPicker
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -114,7 +115,7 @@ object VideoDownloadManager {
         PreferenceManager.getDefaultSharedPreferences(context)
             ?.getInt(context.getString(R.string.download_parallel_key), 3) ?: 3
 
-    private fun maxConcurrentConnections(context: Context): Int =
+    internal fun maxConcurrentConnections(context: Context): Int =
         PreferenceManager.getDefaultSharedPreferences(context)
             ?.getInt(context.getString(R.string.download_concurrent_key), 3) ?: 3
 
@@ -124,7 +125,7 @@ object VideoDownloadManager {
     const val TAG = "VDM"
     private const val DOWNLOAD_NOTIFICATION_TAG = "FROM_DOWNLOADER"
 
-    private const val USER_AGENT =
+    internal const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36"
 
     @get:DrawableRes
@@ -846,32 +847,35 @@ object VideoDownloadManager {
                 headers = headers + mapOf(
                     // range header is inclusive so [startByte, endByte-1] = [startByte, endByte)
                     // if nothing at end the server will continue until eof
-                    "Range" to "bytes=$startByte-" // ${endByte?.minus(1)?.toString() ?: "" }
+                    "Range" to TransferPolicy.range(startByte, endByte),
+                    "Accept-Encoding" to "identity"
                 ),
                 referer = referer,
                 verify = false
             )
             val requestStream = request.body.byteStream()
-
-            var read: Int
-
             try {
-                while (requestStream.read(buffer, 0, bufferSize).also { read = it } >= 0) {
-                    val start = currentByte
-                    currentByte += read.toLong()
-
-                    // this stops overflow
-                    if (currentByte >= stopAt) {
-                        callback(LazyStreamDownloadResponse(buffer, start, stopAt))
-                        break
-                    } else {
-                        callback(LazyStreamDownloadResponse(buffer, start, currentByte))
-                    }
+                check(TransferPolicy.accepts(startByte, request.code, request.headers["Content-Range"])) {
+                    "Unexpected range response for offset $startByte (HTTP ${request.code})"
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                logError(t)
+                while (currentByte < stopAt) {
+                    val read = try {
+                        requestStream.read(buffer, 0, minOf(bufferSize.toLong(), stopAt - currentByte).toInt())
+                    } catch (e: IOException) {
+                        // Retry a known range from the last byte that reached the destination.
+                        if (endByte == null || currentByte == startByte) throw e
+                        break
+                    }
+                    if (read < 0) break
+                    if (read == 0) continue
+                    try {
+                        callback(LazyStreamDownloadResponse(buffer, currentByte, currentByte + read))
+                    } catch (e: IOException) {
+                        // A local write failure cannot be repaired by downloading that range twice.
+                        throw IllegalStateException("Failed to write downloaded data", e)
+                    }
+                    currentByte += read
+                }
             } finally {
                 requestStream.closeQuietly()
             }
@@ -887,7 +891,7 @@ object VideoDownloadManager {
             callback: (suspend CoroutineScope.(LazyStreamDownloadResponse) -> Unit)
         ): Boolean {
             var start = chuckStartByte.getOrNull(index) ?: return false
-            val end = chuckStartByte.getOrNull(index + 1)
+            val end = chuckStartByte.getOrNull(index + 1) ?: totalLength
 
             for (i in 0 until retries) {
                 try {
@@ -899,8 +903,11 @@ object VideoDownloadManager {
                     if (start >= end) return true
                 } catch (_: IllegalStateException) {
                     return false
-                } catch (_: CancellationException) {
-                    return false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: IOException) {
+                    if (end == null) return false
+                    continue
                 } catch (_: Throwable) {
                     continue
                 }
@@ -918,7 +925,7 @@ object VideoDownloadManager {
         /** how many bytes every connection should be, by default it is 10 MiB */
         chuckSize: Long = (1 shl 20) * 10,
         /** maximum bytes in the buffer that responds */
-        bufferSize: Int = DEFAULT_BUFFER_SIZE,
+        bufferSize: Int = 64 * 1024,
         /** how many bytes bytes it should require to use the parallel downloader instead,
          * if we download a very small file we don't want it parallel */
         maximumSmallSize: Long = chuckSize * 2
@@ -927,7 +934,8 @@ object VideoDownloadManager {
         require(chuckSize > 1000)
 
         val headRequest = app.head(url = url, headers = headers, referer = referer, verify = false)
-        var contentLength = headRequest.size
+        var contentLength = headRequest.size.takeIf { headRequest.code in 200..299 }
+        headRequest.body.close()
         if (contentLength != null && contentLength <= 0) contentLength = null
 
         val hasRangeSupport = when (headRequest.headers["Accept-Ranges"]?.lowercase()?.trim()) {
@@ -973,6 +981,7 @@ object VideoDownloadManager {
                 }
 
                 // supports range if status is partial content https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/206
+                getRequest.body.close()
                 getRequest.code == 206
             }
         }
@@ -1169,7 +1178,7 @@ object VideoDownloadManager {
                                 } else {
                                     // otherwise append to queue, we need to clone the bytes as they will be overridden otherwise
                                     pendingData[response.startByte] =
-                                        response.copy(bytes = response.bytes.clone())
+                                        response.copy(bytes = response.bytes.copyOf(responseSize.toInt()))
                                 }
 
                                 while (true) {
@@ -2059,8 +2068,8 @@ object VideoDownloadManager {
             val downloadItem = downloadQueueWrapper.downloadItem ?: return
 
             val generator = RepoLinkGenerator(listOf(downloadItem.episode))
-            val currentLinks = mutableSetOf<ExtractorLink>()
-            val currentSubs = mutableSetOf<SubtitleData>()
+            val currentLinks = java.util.Collections.synchronizedSet(mutableSetOf<ExtractorLink>())
+            val currentSubs = java.util.Collections.synchronizedSet(mutableSetOf<SubtitleData>())
             val meta =
                 getDownloadEpisodeMetadata(
                     downloadItem.episode,
@@ -2140,7 +2149,15 @@ object VideoDownloadManager {
                 )
             }
 
-            val sortedLinks = currentLinks.sortedBy { link ->
+            val requested = downloadItem.requestedQuality
+            val matching = if (requested == null) currentLinks.toList() else
+                TransferPolicy.matching(TransferPicker.variants(currentLinks), requested) { it.quality }
+            if (matching.isEmpty()) {
+                main { showToast(R.string.tg_quality_missing, Toast.LENGTH_LONG) }
+                isFailed = true
+                return
+            }
+            val sortedLinks = matching.sortedBy { link ->
                 // Negative, because the highest priority should be first
                 -getLinkPriority(profile.id, link)
             }

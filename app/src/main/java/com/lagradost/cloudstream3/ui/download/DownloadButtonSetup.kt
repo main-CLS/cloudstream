@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream3.ui.download
 
+import com.lagradost.cloudstream3.telegram.TransferPicker
+import com.lagradost.cloudstream3.telegram.TelegramSettings
 import android.content.DialogInterface
 import android.net.Uri
 import androidx.appcompat.app.AlertDialog
@@ -21,6 +23,10 @@ import com.lagradost.cloudstream3.utils.UIHelper.navigate
 import com.lagradost.cloudstream3.utils.downloader.DownloadObjects
 import com.lagradost.cloudstream3.utils.downloader.DownloadQueueManager
 import com.lagradost.cloudstream3.utils.downloader.VideoDownloadManager
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.MainScope
 
 object DownloadButtonSetup {
@@ -113,6 +119,27 @@ object DownloadButtonSetup {
 
             DOWNLOAD_ACTION_CANCEL_PENDING -> {
                 DownloadQueueManager.cancelDownload(id)
+            }
+
+            DOWNLOAD_ACTION_TELEGRAM -> {
+                val host = activity ?: return
+                TelegramSettings.open(host) {
+                    val scope = (host as? androidx.lifecycle.LifecycleOwner)?.lifecycleScope ?: return@open
+                    scope.launch {
+                        val file = withContext(Dispatchers.IO) {
+                            VideoDownloadManager.getDownloadFileInfo(host, id)
+                        }
+                        if (file == null || file.fileLength <= 0 || file.fileLength < file.totalBytes) {
+                            showSnackbar(host, R.string.tg_failure, Snackbar.LENGTH_LONG)
+                        } else {
+                            val name = host.getNameFull(click.data.name, click.data.episode, click.data.season)
+                            val parent = getKey<DownloadObjects.DownloadHeaderCached>(
+                                DOWNLOAD_HEADER_CACHE, click.data.parentId.toString())
+                            val title = listOfNotNull(parent?.name, name).distinct().joinToString(" · ")
+                            TransferPicker.show(host, emptyList(), emptyList(), title, file.path.toString())
+                        }
+                    }
+                }
             }
 
             DOWNLOAD_ACTION_PLAY_FILE -> {

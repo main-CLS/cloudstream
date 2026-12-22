@@ -1,0 +1,78 @@
+package com.lagradost.cloudstream3
+
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.matcher.ViewMatchers.withText
+import com.lagradost.cloudstream3.telegram.TransferPicker
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.newExtractorLink
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withHint
+import com.lagradost.cloudstream3.databinding.FragmentResultBinding
+import com.lagradost.cloudstream3.databinding.PlayerCustomLayoutBinding
+import com.lagradost.cloudstream3.databinding.ResultEpisodeBinding
+import com.lagradost.cloudstream3.databinding.ResultEpisodeLargeBinding
+import com.lagradost.cloudstream3.telegram.TelegramSettings
+import dev.g000sha256.tdl.TdlClient
+import dev.g000sha256.tdl.TdlResult
+import dev.g000sha256.tdl.dto.AuthorizationStateWaitTdlibParameters
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class TelegramIntegrationTest {
+    @Test fun nativeClientLoadsWithoutCredentials() = runBlocking {
+        withTimeout(30000) {
+            val client = TdlClient.create()
+            try {
+                val state = client.getAuthorizationState()
+                assertTrue(state is TdlResult.Success && state.result is AuthorizationStateWaitTdlibParameters)
+            } finally {
+                client.close()
+            }
+        }
+    }
+
+    @Test fun transferControlsAndFirstRunSetup() {
+        val sample = runBlocking {
+            newExtractorLink("test", "Test mirror", "https://example.org/sample.mp4",
+                ExtractorLinkType.VIDEO) { quality = 720 }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val inflater = activity.layoutInflater
+                val movie = FragmentResultBinding.inflate(inflater)
+                assertNotNull(movie.telegramMovie)
+                assertNotNull(movie.telegramBatch)
+                assertNotNull(ResultEpisodeBinding.inflate(inflater).telegramButton)
+                assertNotNull(ResultEpisodeLargeBinding.inflate(inflater).telegramButton)
+                for (layout in listOf(R.layout.player_custom_layout, R.layout.player_custom_layout_tv,
+                    R.layout.trailer_custom_layout)) {
+                    val binding = PlayerCustomLayoutBinding.bind(inflater.inflate(layout, null, false))
+                    assertNotNull(binding.playerTelegram)
+                }
+                TransferPicker.show(activity, emptyList(), listOf(sample), "Sample",
+                    download = { fail("Cancelling must not start a download") })
+            }
+            onView(withText("720p · Test mirror")).check(matches(isDisplayed()))
+            pressBack()
+            scenario.onActivity { activity ->
+                TelegramSettings.chooseMode(activity) { fail("Cancelling must not start an upload") }
+            }
+            onView(withText("File")).check(matches(isDisplayed()))
+            onView(withText("Video")).check(matches(isDisplayed()))
+            pressBack()
+            scenario.onActivity { activity ->
+                TelegramSettings.open(activity) { fail("Fresh install must require setup") }
+            }
+            onView(withHint(R.string.tg_id)).check(matches(isDisplayed()))
+            onView(withHint(R.string.tg_hash)).check(matches(isDisplayed()))
+        }
+    }
+}

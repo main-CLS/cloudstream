@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream3.ui.settings
 
+import com.lagradost.cloudstream3.telegram.TelegramSettings
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
@@ -444,6 +445,11 @@ class SettingsAccount : BasePreferenceFragmentCompat(), BiometricCallback {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         hideKeyboard()
         setPreferencesFromResource(R.xml.settings_account, rootKey)
+
+        getPref(R.string.tg_key)?.setOnPreferenceClickListener {
+            activity?.let { TelegramSettings.open(it) }
+            true
+        }
 
         //Hides the security  category on TV as it's only Biometric for now
         getPref(R.string.pref_category_security_key)?.hideOn(TV or EMULATOR)

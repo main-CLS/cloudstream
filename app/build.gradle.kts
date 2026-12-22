@@ -288,6 +288,8 @@ dependencies {
 
     // Downloading & Networking
     implementation(libs.work.runtime.ktx)
+    implementation(libs.ktor.http)
+    implementation("dev.g000sha256:tdl-coroutines:15.0.0")
     implementation(libs.nicehttp) // HTTP Lib
 
     implementation(libs.bundles.compose)

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tg_title">Telegram · MTProto</string>
+    <string name="tg_key" translatable="false">telegram_mtproto</string>
+    <string name="tg_api_help">Get your API ID and API hash from my.telegram.org → API development tools. Enter them only on this device. Uploads go to your Saved Messages.</string>
+    <string name="tg_id">API ID</string>
+    <string name="tg_hash">API hash</string>
+    <string name="tg_restart">Restart setup</string>
+    <string name="tg_continue">Continue</string>
+    <string name="tg_phone">Phone number (+country code)</string>
+    <string name="tg_phone_help">Sign in with your existing Telegram account. Check Telegram on your other device for a login code.</string>
+    <string name="tg_send_code">Request code</string>
+    <string name="tg_code">Telegram login code</string>
+    <string name="tg_email">Email address</string>
+    <string name="tg_email_code">Email verification code</string>
+    <string name="tg_2fa">Two-step verification password</string>
+    <string name="tg_invalid">Check the details and try again.</string>
+    <string name="tg_auth_error">Telegram could not sign in (%1$s).</string>
+    <string name="tg_connection_error">Could not connect to Telegram. Check your connection and retry.</string>
+    <string name="tg_unavailable">Telegram is unavailable on this device.</string>
+    <string name="tg_unsupported">This sign-in step is unsupported. Check your account in the official Telegram app.</string>
+    <string name="tg_connected">Connected to Saved Messages. Choose how to send each upload. Files keep their original data. Video mode requires a compatible video and may need extra temporary space.</string>
+    <string name="tg_logout">Log out</string>
+    <string name="tg_logout_question">Cancel pending uploads and log out of Telegram?</string>
+    <string name="tg_ask">Ask every time</string>
+    <string-array name="tg_modes">
+        <item>File</item>
+        <item>Video</item>
+    </string-array>
+    <string name="tg_send_as">Send to Saved Messages as</string>
+    <string name="tg_upload">Upload to Telegram</string>
+    <string name="tg_batch">Upload episodes to Telegram</string>
+    <string name="tg_range">Episodes %1$d–%2$d</string>
+    <string name="tg_series">Entire series (%1$d episodes)</string>
+    <string name="tg_original">Original local file</string>
+    <string name="tg_quality">Telegram upload quality</string>
+    <string name="tg_source_quality">Source quality</string>
+    <string name="download_quality_prompt">Choose download quality</string>
+    <string name="tg_batch_quality">%1$s · %2$d episodes\nEpisodes without this quality will be skipped.</string>
+    <string name="tg_quality_missing">The selected quality is unavailable for this episode.</string>
+    <string name="tg_queued">Queued for Saved Messages</string>
+    <string name="tg_preparing">Preparing Telegram upload</string>
+    <string name="tg_downloading">Downloading for Telegram</string>
+    <string name="tg_uploading">Sending to Saved Messages</string>
+    <string name="tg_done">Sent to Saved Messages</string>
+    <string name="tg_failure">Transfer failed. Check the source, connection and free space.</string>
+    <string name="tg_login_required">Sign in again in Settings → Accounts → Telegram.</string>
+    <string name="tg_format_error">Cannot package this video. Try sending it as a file.</string>
+    <string name="tg_too_large">This file exceeds the Telegram upload limit.</string>
+    <string name="tg_uncertain">Upload interrupted. Check Saved Messages before retrying.</string>
+    <string name="tg_result">Sent %1$d of %2$d. %3$s</string>
+    <string name="tg_error_code">Telegram error %1$d</string>
+</resources>

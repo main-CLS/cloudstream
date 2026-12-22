@@ -18,6 +18,7 @@ import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.services.DownloadQueueService.Companion.downloadInstances
 import com.lagradost.cloudstream3.ui.download.DOWNLOAD_ACTION_CANCEL_PENDING
+import com.lagradost.cloudstream3.ui.download.DOWNLOAD_ACTION_TELEGRAM
 import com.lagradost.cloudstream3.ui.download.DOWNLOAD_ACTION_DELETE_FILE
 import com.lagradost.cloudstream3.ui.download.DOWNLOAD_ACTION_DOWNLOAD
 import com.lagradost.cloudstream3.ui.download.DOWNLOAD_ACTION_LONG_CLICK
@@ -201,6 +202,10 @@ open class PieFetchButton(context: Context, attributeSet: AttributeSet) :
                 )
 
                 currentMetaData.apply {
+                    if (status == VideoDownloadManager.DownloadType.IsDone ||
+                        (totalLength > 0 && downloadedLength >= totalLength)) {
+                        list.add(DOWNLOAD_ACTION_TELEGRAM to R.string.tg_upload)
+                    }
                     // DON'T RESUME A DOWNLOADED FILE lastState != VideoDownloadManager.DownloadType.IsDone &&
                     if (progressPercentage < 98) {
                         list.add(

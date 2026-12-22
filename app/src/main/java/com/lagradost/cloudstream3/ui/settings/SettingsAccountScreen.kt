@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream3.ui.settings
 
+import com.lagradost.cloudstream3.telegram.TelegramSettings
 import android.content.Context
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
@@ -111,7 +112,11 @@ object SettingsAccountScreen : SearchableSettings, BiometricAuthenticator.Biomet
                                 addAccount(activity, api)
                             }
                         })
-                } + Preference.PreferenceItem.SwitchPreference(
+                } + Preference.PreferenceItem.TextPreference(
+                    title = stringResource(R.string.tg_title),
+                    icon = painterResource(R.drawable.ic_telegram_upload),
+                    onClick = { activity?.let { TelegramSettings.open(it) } }
+                ) + Preference.PreferenceItem.SwitchPreference(
                     preference = settings.security.skipAccountSelection,
                     title = stringResource(R.string.skip_startup_account_select_pref),
                     icon = painterResource(R.drawable.ic_outline_account_circle_24)

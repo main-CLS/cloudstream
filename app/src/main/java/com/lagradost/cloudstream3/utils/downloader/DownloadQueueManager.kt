@@ -103,15 +103,13 @@ object DownloadQueueManager {
 
     /** Adds an object to the internal persistent queue. It does not re-add an existing item. @return true if successfully added  */
     private fun add(downloadQueueWrapper: DownloadQueueWrapper): Boolean {
-        Log.d(TAG, "Download added to queue: $downloadQueueWrapper")
-        val newQueue = _queue.updateAndGet { localQueue ->
-            // Do not add the same episode twice
-            if (downloadQueueWrapper.isCurrentlyDownloading() || localQueue.any { it.id == downloadQueueWrapper.id }) {
-                return@updateAndGet localQueue
+        while (true) {
+            val current = _queue.value
+            if (downloadQueueWrapper.isCurrentlyDownloading() || current.any { it.id == downloadQueueWrapper.id }) {
+                return false
             }
-            localQueue + downloadQueueWrapper
+            if (_queue.compareAndSet(current, current + downloadQueueWrapper)) return true
         }
-        return newQueue.any { it.id == downloadQueueWrapper.id }
     }
 
     /** Removes all objects with the same id from the internal persistent queue */
@@ -137,11 +135,10 @@ object DownloadQueueManager {
 
     private fun reorder(downloadQueueWrapper: DownloadQueueWrapper, newPosition: Int) {
         _queue.update { localQueue ->
-            val newIndex = newPosition.coerceIn(0, localQueue.size)
             val id = downloadQueueWrapper.id
 
             val newQueue = localQueue.filter { it.id != id }.toMutableList().apply {
-                this.add(newIndex, downloadQueueWrapper)
+                add(newPosition.coerceIn(0, size), downloadQueueWrapper)
             }.toTypedArray()
 
             newQueue
