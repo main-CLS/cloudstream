@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream3.ui.settings
 
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.lagradost.cloudstream3.BuildConfig
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream4.viewmodels.GithubFile
 import com.lagradost.cloudstream4.viewmodels.GithubRepository
@@ -42,7 +43,18 @@ object GithubReleases : GithubRepository {
         @JsonProperty("object") @SerialName("object") val githubObject: GithubObject,
     )
 
-    const val APK_USERNAME = "recloudstream"
+    val APK_USERNAME = if (BuildConfig.APPLICATION_ID.endsWith(".maincls")) "main-CLS" else "recloudstream"
+
+    private val forkApk = Regex("""CloudStream-MainCLS-(\d+\.\d+\.\d+)\.apk""", RegexOption.IGNORE_CASE)
+
+    internal fun newerVersion(name: String, installed: String): String? {
+        val version = forkApk.matchEntire(name)?.groupValues?.get(1) ?: return null
+        val old = installed.split('.').map { it.toIntOrNull() ?: return null }
+        val next = version.split('.').map { it.toIntOrNull() ?: return null }
+        if (old.size != next.size) return null
+        val index = next.indices.firstOrNull { next[it] != old[it] } ?: return null
+        return version.takeIf { next[index] > old[index] }
+    }
     const val APK_REPOSITORY = "cloudstream"
     const val APK_PRERELEASE = "pre-release"
     const val APK_CONTENT_TYPE = "application/vnd.android.package-archive"
@@ -68,7 +80,7 @@ object GithubReleases : GithubRepository {
         prerelease: Boolean,
         prereleaseTag: String,
         contentType: String,
-    ): GithubFile {
+    ): GithubFile? {
         val latestReleaseUrl = if (prerelease) {
             // Find the release object
             // https://docs.github.com/en/rest/releases/releases?apiVersion=2026-03-10#get-a-release-by-tag-name
@@ -80,24 +92,31 @@ object GithubReleases : GithubRepository {
             "https://api.github.com/repos/$userName/$repository/releases/latest"
         }
 
-        val latestRelease = app.get(
-            url = latestReleaseUrl,
-            headers = defaultHeaders
-        ).parsed<GithubRelease>()
+        val response = app.get(latestReleaseUrl, headers = defaultHeaders)
+        if (response.code == 404) {
+            response.body.close()
+            return null
+        }
+        val latestRelease = response.parsed<GithubRelease>()
+        val fork = userName == "main-CLS" && !prerelease
+        if (fork && latestRelease.prerelease) return null
 
         // Find the first correct asset, given that we might have other binaries we release in the same version
         val foundAsset = latestRelease.assets.firstOrNull { asset ->
-            asset.contentType == contentType
+            if (fork) newerVersion(asset.name, BuildConfig.VERSION_NAME) != null
+            else asset.contentType == contentType
         }
 
         if (foundAsset == null) {
+            if (fork) return null
             throw FileNotFoundException()
         }
 
         return GithubFile(
             digest = foundAsset.digest,
             downloadUrl = foundAsset.browserDownloadUrl,
-            displayName = foundAsset.name.substringBeforeLast("."),
+            displayName = if (fork) newerVersion(foundAsset.name, BuildConfig.VERSION_NAME) ?: return null
+                else foundAsset.name.substringBeforeLast("."),
             changeLog = latestRelease.body,
             tagName = latestRelease.tagName,
             nodeId = latestRelease.nodeId

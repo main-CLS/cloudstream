@@ -19,6 +19,15 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 
 class TransferPolicyTest {
+    @Test fun onlyNewerStableForkApksAreUpdates() {
+        val repo = com.lagradost.cloudstream3.ui.settings.GithubReleases
+        for (name in listOf("4.9.2", "4.9.3", "4.8.90", "4.10.0-beta", "v4.11.0")) {
+            assertNull(repo.newerVersion("CloudStream-MainCLS-$name.apk", "4.9.3"))
+        }
+        assertNull(repo.newerVersion("CloudStream-5.1.0.apk", "4.9.3"))
+        assertEquals("4.10.0", repo.newerVersion("CloudStream-MainCLS-4.10.0.apk", "4.9.3"))
+    }
+
     @Test fun captionChangesOnlyProviderAndPreservesUnicode() {
         val title = "Example · S2E8 · Example Returns"
         assertEquals(title + "\nExample", TelegramCaption.format(title, "Example", "", true))

@@ -84,7 +84,7 @@ interface GithubRepository {
         prerelease: Boolean,
         prereleaseTag: String,
         contentType: String,
-    ): GithubFile
+    ): GithubFile?
 
     @Throws
     suspend fun getSha(
@@ -291,7 +291,7 @@ class GithubViewModel(
         )
 
         // If on stable, only check that the display name matches
-        if (!prerelease && release.displayName == versionName) {
+        if (release == null || (!prerelease && release.displayName == versionName)) {
             updateState {
                 copy(dialog = baseDialog.copy(state = GithubUpdateDialogState.NoUpdateFound))
             }

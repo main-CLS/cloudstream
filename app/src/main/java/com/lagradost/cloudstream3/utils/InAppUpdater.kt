@@ -88,6 +88,11 @@ object InAppUpdater {
             when {
                 // No updates on debug version
                 BuildConfig.DEBUG -> Update(false, null, null, null, null)
+                GITHUB_USER_NAME == "main-CLS" -> {
+                    val repo = com.lagradost.cloudstream3.ui.settings.GithubReleases
+                    val file = repo.getRelease(GITHUB_USER_NAME, GITHUB_REPO, false, repo.APK_PRERELEASE, repo.APK_CONTENT_TYPE)
+                    Update(file != null, file?.downloadUrl, file?.displayName, file?.changeLog, file?.nodeId)
+                }
                 BuildConfig.FLAVOR == "prerelease" || installPrerelease -> getPreReleaseUpdate()
                 else -> getReleaseUpdate()
             }
