@@ -34,7 +34,7 @@ internal class TelegramDownload(
     private val segmentProgress: ((Long, Long, Long) -> Unit)? = null,
     private val progress: (Long, Long) -> Unit
 ) {
-    private val connections = VideoDownloadManager.maxConcurrentConnections(context).coerceIn(1, 8)
+    private val connections = VideoDownloadManager.maxConcurrentConnections(context).coerceIn(1, 10)
 
     private companion object {
         val pluginLoad = Mutex()

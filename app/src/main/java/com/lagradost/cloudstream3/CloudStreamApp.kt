@@ -74,7 +74,7 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory, androidx.wor
 
     private val transferSettings = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key == getString(R.string.tg_parallel_key)) {
-            com.lagradost.cloudstream3.utils.downloader.TransferPolicy.uploadSlots.resize(prefs.getInt(key, 6))
+            com.lagradost.cloudstream3.utils.downloader.TransferPolicy.uploadSlots.resize(prefs.getInt(key, 50))
         }
         if (key == getString(R.string.download_parallel_key) &&
             com.lagradost.cloudstream3.services.DownloadQueueService.isRunning) {
@@ -98,9 +98,19 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory, androidx.wor
 
         AppDebug.isDebug = BuildConfig.DEBUG
         val preferences = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+        // Migrate the old 3/6 defaults once. Subsequent user changes must survive restarts.
+        if (!preferences.getBoolean("parallel_defaults_495", false)) {
+            preferences.edit()
+                .putInt(getString(R.string.download_parallel_key), 50)
+                .putInt(getString(R.string.tg_parallel_key), 50)
+                .putInt(getString(R.string.download_concurrent_key),
+                    preferences.getInt(getString(R.string.download_concurrent_key), 8).coerceIn(8, 10))
+                .putBoolean("parallel_defaults_495", true)
+                .apply()
+        }
         preferences.registerOnSharedPreferenceChangeListener(transferSettings)
         com.lagradost.cloudstream3.utils.downloader.TransferPolicy.uploadSlots.resize(
-            preferences.getInt(getString(R.string.tg_parallel_key), 6)
+            preferences.getInt(getString(R.string.tg_parallel_key), 50)
         )
     }
 

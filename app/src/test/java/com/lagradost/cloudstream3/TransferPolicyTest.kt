@@ -71,7 +71,7 @@ class TransferPolicyTest {
 
     @Test fun parallelMediaLimitsConnectionsWhenManyTransfersAreActive() {
         assertEquals(10, TransferPolicy.connections(10, 1))
-        assertEquals(2, TransferPolicy.connections(10, 8))
+        assertEquals(6, TransferPolicy.connections(10, 8))
         assertEquals(1, TransferPolicy.connections(10, 100))
         assertEquals(1, TransferPolicy.connections(0, 0))
     }

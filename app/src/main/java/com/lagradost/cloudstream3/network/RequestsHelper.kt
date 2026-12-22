@@ -39,6 +39,11 @@ fun buildDefaultClient(context: Context, ignoreSSL: Boolean = false): OkHttpClie
     val settingsManager = PreferenceManager.getDefaultSharedPreferences(context)
     val dns = settingsManager.getInt(context.getString(R.string.dns_key), 0)
     val baseClient = OkHttpClient.Builder()
+        .dispatcher(okhttp3.Dispatcher().apply {
+            maxRequests = 128
+            maxRequestsPerHost = 50
+        })
+        .connectionPool(okhttp3.ConnectionPool(32, 60, java.util.concurrent.TimeUnit.SECONDS))
         // Has to be the first interceptor, to see what the ones added after it throw, like an
         // extension's own. OkHttp passes an IOException on to the caller, but throws anything
         // else again on its own thread, where nothing can catch it and the app crashes.

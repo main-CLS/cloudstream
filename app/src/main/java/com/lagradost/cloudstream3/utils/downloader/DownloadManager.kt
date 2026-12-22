@@ -113,12 +113,12 @@ const val DOWNLOAD_CHANNEL_DESCRIPT = "The download notification channel"
 object VideoDownloadManager {
     fun maxConcurrentDownloads(context: Context): Int =
         PreferenceManager.getDefaultSharedPreferences(context)
-            ?.getInt(context.getString(R.string.download_parallel_key), 6)?.coerceIn(1, 50) ?: 6
+            ?.getInt(context.getString(R.string.download_parallel_key), 50)?.coerceIn(1, 50) ?: 50
 
     internal fun maxConcurrentConnections(context: Context): Int =
         TransferPolicy.connections(
             PreferenceManager.getDefaultSharedPreferences(context)
-                ?.getInt(context.getString(R.string.download_concurrent_key), 3) ?: 3,
+                ?.getInt(context.getString(R.string.download_concurrent_key), 8) ?: 8,
             currentDownloads.value.size + TransferPolicy.uploadSlots.active
         )
 
@@ -930,8 +930,8 @@ object VideoDownloadManager {
         headers: Map<String, String>,
         referer: String,
         startByte: Long,
-        /** how many bytes every connection should be, by default it is 10 MiB */
-        chuckSize: Long = (1 shl 20) * 10,
+        /** Shorter ranges fill all connections sooner and reduce out-of-order buffering. */
+        chuckSize: Long = (1 shl 20) * 4,
         /** maximum bytes in the buffer that responds */
         bufferSize: Int = 64 * 1024,
         /** how many bytes bytes it should require to use the parallel downloader instead,

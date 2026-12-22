@@ -69,4 +69,6 @@
     <string name="tg_processing">Preparing video for Telegram</string>
     <string name="tg_resolving">Finding the selected quality</string>
     <string name="tg_confirming">Waiting for Telegram to confirm delivery</string>
+    <string name="tg_clear_history">Clear upload history</string>
+    <string name="tg_no_live_links">No working video links found. Refresh the source or try another provider.</string>
 </resources>

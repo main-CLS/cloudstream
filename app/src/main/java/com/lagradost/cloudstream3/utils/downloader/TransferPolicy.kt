@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.update
 
 /** Shared across workers. A cancelled waiter never consumes a slot. */
 internal class UploadSlots {
-    private data class State(val limit: Int = 6, val active: Int = 0)
+    private data class State(val limit: Int = 50, val active: Int = 0)
     private val state = MutableStateFlow(State())
     val active get() = state.value.active
 
@@ -26,7 +26,7 @@ internal object TransferPolicy {
 
     // Bound each new transfer's reorder buffers, file descriptors and HTTP fan-out.
     fun connections(requested: Int, active: Int) =
-        requested.coerceIn(1, 10).coerceAtMost((16 / active.coerceAtLeast(1)).coerceAtLeast(1))
+        requested.coerceIn(1, 10).coerceAtMost((48 / active.coerceAtLeast(1)).coerceAtLeast(1))
 
     fun mediaResponse(type: String?): Boolean {
         val mime = type?.substringBefore(';')?.trim()?.lowercase()
