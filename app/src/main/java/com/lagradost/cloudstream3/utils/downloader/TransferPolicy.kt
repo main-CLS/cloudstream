@@ -1,6 +1,11 @@
 package com.lagradost.cloudstream3.utils.downloader
 
 internal object TransferPolicy {
+    fun mediaResponse(type: String?): Boolean {
+        val mime = type?.substringBefore(';')?.trim()?.lowercase()
+        return mime !in setOf("text/html", "application/xhtml+xml", "application/json", "application/problem+json")
+    }
+
     fun range(start: Long, end: Long?) = "bytes=$start-" + (end?.minus(1)?.toString() ?: "")
 
     /** HTTP 200 is valid for an initial sequential request, never for a later chunk. */

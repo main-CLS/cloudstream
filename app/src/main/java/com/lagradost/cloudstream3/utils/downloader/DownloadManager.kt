@@ -211,7 +211,7 @@ object VideoDownloadManager {
         data object PartialSuccess : DownloadStatus {
             override val retrySame = true
             override val tryNext = false
-            override val success = true
+            override val success = false
         }
 
         /** bad config, skip all mirrors as every call to download will have the same bad config */
@@ -819,6 +819,7 @@ object VideoDownloadManager {
         val chuckSize: Long,
         val bufferSize: Int,
         val isResumed: Boolean,
+        private val useRanges: Boolean = true,
     ) {
         val size get() = chuckStartByte.size
 
@@ -844,18 +845,20 @@ object VideoDownloadManager {
 
             val request = app.get(
                 url,
-                headers = headers + mapOf(
-                    // range header is inclusive so [startByte, endByte-1] = [startByte, endByte)
-                    // if nothing at end the server will continue until eof
-                    "Range" to TransferPolicy.range(startByte, endByte),
-                    "Accept-Encoding" to "identity"
-                ),
+                headers = if (useRanges) headers + ("Range" to TransferPolicy.range(startByte, endByte))
+                    else headers,
                 referer = referer,
                 verify = false
             )
             val requestStream = request.body.byteStream()
             try {
-                check(TransferPolicy.accepts(startByte, request.code, request.headers["Content-Range"])) {
+                if (request.code in listOf(408, 429, 500, 502, 503, 504)) {
+                    throw IOException("Temporary HTTP failure " + request.code)
+                }
+                check(TransferPolicy.mediaResponse(request.headers["Content-Type"]))
+                check(TransferPolicy.accepts(startByte, request.code, request.headers["Content-Range"]) &&
+                    !(request.code == 200 && chuckStartByte.size > 1) &&
+                    !(request.code == 206 && !useRanges)) {
                     "Unexpected range response for offset $startByte (HTTP ${request.code})"
                 }
                 while (currentByte < stopAt) {
@@ -898,15 +901,17 @@ object VideoDownloadManager {
                     // in case
                     start = resolve(start, end, buffer, callback)
                     // no end defined, so we don't care exactly where it ended
-                    if (end == null) return true
+                    if (end == null) return start > chuckStartByte[index]
                     // we have download more or exactly what we needed
                     if (start >= end) return true
+                    if (!useRanges) return false
                 } catch (_: IllegalStateException) {
                     return false
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: IOException) {
-                    if (end == null) return false
+                    if (end == null || !useRanges) return false
+                    if (i + 1 < retries) delay(400L shl i.coerceAtMost(3))
                     continue
                 } catch (_: Throwable) {
                     continue
@@ -933,63 +938,28 @@ object VideoDownloadManager {
         // we don't want to make a separate connection for every 1kb
         require(chuckSize > 1000)
 
-        val headRequest = app.head(url = url, headers = headers, referer = referer, verify = false)
-        var contentLength = headRequest.size.takeIf { headRequest.code in 200..299 }
-        headRequest.body.close()
-        if (contentLength != null && contentLength <= 0) contentLength = null
-
-        val hasRangeSupport = when (headRequest.headers["Accept-Ranges"]?.lowercase()?.trim()) {
-            // server has stated it has no support
-            "none" -> false
-            // server has stated it has support
-            "bytes" -> true
-            // if null or undefined (as bytes is the only range unit formally defined)
-            // If the get request returns partial content we support range
-            else -> {
-                headRequest.headers["Accept-Ranges"]?.let { range ->
-                    Log.v(TAG, "Unknown Accept-Ranges tag: $range")
-                }
-                // as we don't poll the body this should be fine
-                val getRequest = app.get(
-                    url,
-                    headers = headers + mapOf(
-                        "Range" to "bytes=0-${
-                            // we don't want to request more than the actual file
-                            // but also more than 0 bytes
-                            contentLength?.let { max ->
-                                minOf(maxOf(max - 1L, 3L), 1023L)
-                            } ?: 1023L
-                        }"
-                    ),
-                    referer = referer,
-                    verify = false
-                )
-                // if head request did not work then we can just look for the size here too
-                // https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Range
-                if (contentLength == null) {
-                    contentLength =
-                        getRequest.headers["Content-Range"]?.trim()?.lowercase()?.let { range ->
-                            // we only support "bytes" unit
-                            if (range.startsWith("bytes")) {
-                                // may be '*' if unknown
-                                range.substringAfter("/").toLongOrNull()
-                            } else {
-                                Log.v(TAG, "Unknown Content-Range unit: $range")
-                                null
-                            }
-                        }
-                }
-
-                // supports range if status is partial content https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/206
-                getRequest.body.close()
-                getRequest.code == 206
-            }
+        // HEAD and Accept-Ranges are frequently wrong. Verify a real byte range before
+        // splitting. A server that ignores or rejects the probe gets a plain GET.
+        val cleanHeaders = headers.filterKeys {
+            !it.equals("Range", true) && !it.equals("Accept-Encoding", true)
+        } + ("Accept-Encoding" to "identity")
+        val probe = try {
+            app.get(url, headers = cleanHeaders + ("Range" to "bytes=0-1023"),
+                referer = referer, timeout = 12L, verify = false)
+        } catch (_: IOException) {
+            null
         }
-
-        Log.d(
-            TAG,
-            "Starting stream with url=$url, startByte=$startByte, contentLength=$contentLength, hasRangeSupport=$hasRangeSupport"
-        )
+        val range = probe?.headers?.get("Content-Range")
+        val ranged = probe?.code == 206 && TransferPolicy.accepts(0, 206, range)
+        val contentLength = when {
+            ranged -> range?.substringAfter('/')?.trim()?.toLongOrNull()
+            probe?.code == 200 -> probe.size
+            else -> null
+        }?.takeIf { it > 0 }
+        probe?.body?.close()
+        val hasRangeSupport = ranged && contentLength != null && startByte in 0 until contentLength
+        // If a partial response has unknown total size, fetch a complete body from zero.
+        val resumeOffset = if (hasRangeSupport) startByte else 0L
 
         var downloadLength: Long? = null
 
@@ -1017,7 +987,7 @@ object VideoDownloadManager {
 
         return LazyStreamDownloadData(
             url = url,
-            headers = headers,
+            headers = cleanHeaders,
             referer = referer,
             chuckStartByte = ranges,
             downloadLength = downloadLength,
@@ -1025,7 +995,8 @@ object VideoDownloadManager {
             chuckSize = chuckSize,
             bufferSize = bufferSize,
             // we have only resumed if we had a downloaded file and we can resume
-            isResumed = startByte > 0 && hasRangeSupport
+            isResumed = resumeOffset > 0,
+            useRanges = hasRangeSupport
         )
     }
 
@@ -1585,8 +1556,8 @@ object VideoDownloadManager {
                         ep.id,
                         callback,
                         parallelConnections = maxConcurrentConnections(context),
-                        /** We require at least 10 MB video files */
-                        minimumSize = (1 shl 20) * 10
+                        // Some short episodes and low-resolution clips are under 10 MiB.
+                        minimumSize = 64 * 1024
                     )
                 }
 
@@ -1860,6 +1831,7 @@ object VideoDownloadManager {
                     } else if (!connectionResult.tryNext || index >= item.links.lastIndex) {
                         // Show failure toast on the last tried connection to prevent spam on repeated failures
                         when (connectionResult) {
+                            is DownloadStatus.PartialSuccess -> showToast(R.string.download_failed)
                             is DownloadStatus.InvalidInput -> {
                                 showToast(R.string.error_file_invalid_toast)
                             }
@@ -1951,7 +1923,7 @@ object VideoDownloadManager {
                     downloadEpisodeWithoutLinks()
                 } else if (downloadQueueWrapper.downloadItem?.links != null) {
                     downloadEpisodeWithLinks(
-                        sortUrls(downloadQueueWrapper.downloadItem.links.toSet()),
+                        downloadQueueWrapper.downloadItem.links,
                         downloadQueueWrapper.downloadItem.subs
                     )
                 }
@@ -2112,13 +2084,22 @@ object VideoDownloadManager {
                     })
             }
 
-            // Wait for link loading completion
-            linkLoadingJob?.join()
+            // Stalled providers must not occupy a queue slot indefinitely.
+            val loaded = kotlinx.coroutines.withTimeoutOrNull(60_000L) {
+                linkLoadingJob?.join()
+                true
+            } == true
 
             // Remove link loading notification
             NotificationManagerCompat.from(context)
                 .cancel(DOWNLOAD_NOTIFICATION_TAG, downloadItem.episode.id)
 
+            if (!loaded) {
+                linkLoadingJob?.cancel()
+                isFailed = true
+                main { showToast(R.string.no_links_found_toast, Toast.LENGTH_SHORT) }
+                return
+            }
             if (linkLoadingJob?.isCancelled == true) {
                 // Same as if no links, but no toast.
                 // Cancelled link loading is presumed to be user initiated

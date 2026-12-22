@@ -92,8 +92,10 @@ internal object TransferPicker {
                                 TelegramWorker.enqueue(activity, episodes, selected, title, localUri, video, provider)
                             }
                         } else if (selected != null) {
-                            download?.invoke(if (batch) links.filter { it.quality == selected.quality }
-                                else listOf(selected))
+                            val backups = links.filter {
+                                it.quality == selected.quality && it.url != selected.url
+                            }
+                            download?.invoke(listOf(selected) + backups)
                         }
                     }
                     .setNegativeButton(R.string.cancel, null)

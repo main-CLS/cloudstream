@@ -41,7 +41,7 @@ internal class TelegramDownload(
         }
         val links = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
         RepoLinkGenerator(listOf(episode)).generateLinks(
-            clearCache = false, sourceTypes = LOADTYPE_INAPP_DOWNLOAD, offset = 0,
+            clearCache = true, sourceTypes = LOADTYPE_INAPP_DOWNLOAD, offset = 0,
             isCasting = false, callback = { it.first?.let(links::add) }, subtitleCallback = {}
         )
         if (links.isEmpty()) throw IOException()
@@ -104,8 +104,9 @@ internal class TelegramDownload(
         }
         if (first != null) trySource(first)?.let { return it }
         if (episode != null) {
-            for (link in links(episode, quality)) {
-                if (link.url == first?.url) continue
+            val refreshed = withTimeoutOrNull(60_000L) { links(episode, quality) } ?: throw IOException()
+            for (link in refreshed) {
+                if (first != null && link.url == first.url && link.headers == first.headers && last is FileTooLarge) continue
                 trySource(link)?.let { return it }
             }
         }

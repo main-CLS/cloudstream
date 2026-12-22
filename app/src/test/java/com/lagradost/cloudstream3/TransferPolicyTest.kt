@@ -91,6 +91,37 @@ class TransferPolicyTest {
         assertEquals(123L, restored.account)
     }
 
+    @Test fun rangeDeniedFallsBackAndErrorPagesAreRejected() = runBlocking {
+        val payload = ByteArray(128 * 1024) { it.toByte() }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { call ->
+            if (call.requestMethod == "HEAD" || call.requestHeaders.containsKey("Range")) {
+                call.sendResponseHeaders(403, -1)
+                call.close()
+            } else {
+                val html = call.requestURI.path == "/error"
+                call.responseHeaders.add("Content-Type", if (html) "text/html; charset=utf-8" else "video/mp4")
+                call.sendResponseHeaders(200, payload.size.toLong())
+                call.responseBody.use { it.write(payload) }
+            }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:" + server.address.port
+            val stream = VideoDownloadManager.streamLazy(url, emptyMap(), "", 4096)
+            assertFalse(stream.isResumed)
+            val output = java.io.ByteArrayOutputStream()
+            assertTrue(stream.resolveSafe(0, buffer = ByteArray(stream.bufferSize)) {
+                output.write(it.bytes, 0, it.size.toInt())
+            })
+            assertArrayEquals(payload, output.toByteArray())
+            val html = VideoDownloadManager.streamLazy("$url/error", emptyMap(), "", 0)
+            assertFalse(html.resolveSafe(0, buffer = ByteArray(html.bufferSize)) { fail() })
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun parallelDownloadAndTruncatedLastRange() = runBlocking {
         val payload = ByteArray(174019) { (it * 37).toByte() }
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -124,7 +155,7 @@ class TransferPolicyTest {
                     })
                 }
             }.joinAll()
-            assertEquals(7, requests.get())
+            assertEquals(8, requests.get())
             assertArrayEquals(payload, result)
             assertFalse(stream.resolveSafe(0, buffer = ByteArray(stream.bufferSize)) {
                 throw java.io.IOException("Simulated disk full")
