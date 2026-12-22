@@ -50,4 +50,7 @@
     <string name="tg_uncertain">Upload interrupted. Check Saved Messages before retrying.</string>
     <string name="tg_result">Sent %1$d of %2$d. %3$s</string>
     <string name="tg_error_code">Telegram error %1$d</string>
+    <string name="tg_show_source">Show extension name in captions</string>
+    <string name="tg_source_alias">Replacement name (optional)</string>
+    <string name="tg_caption_help">Files and videos go to Saved Messages with the original title. Leave the replacement blank to keep the extension name. Turn it off for title only.</string>
 </resources>

@@ -15,6 +15,14 @@ import kotlinx.coroutines.flow.first
 
 internal object TelegramSettings {
     private const val FORMAT = "format"
+    private const val ALIAS = "caption_source_alias"
+    private const val SHOW_SOURCE = "caption_show_source"
+
+    fun caption(context: Context, title: String, provider: String?): String {
+        val options = prefs(context)
+        return TelegramCaption.format(title, provider, options.getString(ALIAS, null).orEmpty(),
+            options.getBoolean(SHOW_SOURCE, true))
+    }
     private fun prefs(context: Context) = context.getSharedPreferences("telegram_display", Context.MODE_PRIVATE)
 
     fun chooseMode(activity: Activity, send: (Boolean) -> Unit) {
@@ -90,9 +98,23 @@ internal object TelegramSettings {
                     })
                 }
                 panel.addView(group)
+                val showSource = CheckBox(activity).apply {
+                    setText(R.string.tg_show_source)
+                    isChecked = prefs(activity).getBoolean(SHOW_SOURCE, true)
+                }
+                panel.addView(showSource)
+                val alias = field(R.string.tg_source_alias, InputType.TYPE_CLASS_TEXT).apply {
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(100))
+                    setText(prefs(activity).getString(ALIAS, null))
+                    isEnabled = showSource.isChecked
+                }
+                showSource.setOnCheckedChangeListener { _, checked -> alias.isEnabled = checked }
+                panel.addView(TextView(activity).apply { setText(R.string.tg_caption_help) })
                 builder.setPositiveButton(android.R.string.ok) { _, _ ->
                     val index = group.indexOfChild(group.findViewById(group.checkedRadioButtonId))
-                    prefs(activity).edit().putInt(FORMAT, index.coerceAtLeast(0)).apply()
+                    prefs(activity).edit().putInt(FORMAT, index.coerceAtLeast(0))
+                        .putBoolean(SHOW_SOURCE, showSource.isChecked)
+                        .putString(ALIAS, alias.text.toString().trim()).apply()
                 }
                 builder.setNeutralButton(R.string.tg_logout) { _, _ ->
                     AlertDialog.Builder(activity, R.style.AlertDialogCustom)
@@ -109,7 +131,7 @@ internal object TelegramSettings {
                             }
                         }.show()
                 }
-                builder.setView(panel).show()
+                builder.setView(ScrollView(activity).apply { addView(panel) }).show()
                 return
             }
             else -> {

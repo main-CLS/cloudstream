@@ -91,13 +91,13 @@ internal object TelegramUpload {
         client: TdlClient,
         ownerId: Long,
         source: File,
-        title: String,
+        captionText: String,
         video: Boolean,
         progress: (Long, Long) -> Unit
     ) = coroutineScope {
         check(client.getMe().checked().id == ownerId)
         val chat = client.createPrivateChat(ownerId, false).checked()
-        val caption = FormattedText(title.take(900), emptyArray())
+        val caption = FormattedText(captionText, emptyArray())
         val file = if (video) mp4(source) else source
         val content = if (video) videoContent(file, caption) else InputMessageDocument(
             InputDocument(InputFileLocal(file.absolutePath), null, true), caption)

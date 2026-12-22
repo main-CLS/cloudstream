@@ -2,6 +2,7 @@ package com.lagradost.cloudstream3.syncproviders.providers
 
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.syncproviders.AuthData
+import com.lagradost.cloudstream3.syncproviders.OfflineWatchlist
 import com.lagradost.cloudstream3.syncproviders.SyncAPI
 import com.lagradost.cloudstream3.syncproviders.SyncIdName
 import com.lagradost.cloudstream3.ui.WatchType
@@ -31,7 +32,7 @@ class LocalList : SyncAPI() {
             getAllWatchStateIds()?.map { id ->
                 Pair(id, getResultWatchState(id))
             }
-        }?.distinctBy { it.first } ?: return null
+        }?.distinctBy { it.first }.orEmpty()
 
         val list = ioWork {
             val isTrueTv = isLayout(TV)
@@ -75,7 +76,7 @@ class LocalList : SyncAPI() {
         }
 
         return LibraryMetadata(
-            list.map { LibraryList(txt(it.key), it.value) },
+            list.map { LibraryList(txt(it.key), it.value) } + ioWork { OfflineWatchlist.library() },
             setOf(
                 ListSorting.AlphabeticalA,
                 ListSorting.AlphabeticalZ,

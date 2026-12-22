@@ -17,13 +17,44 @@ internal object SyncClientSettings {
         AlertDialog.Builder(activity, R.style.AlertDialogCustom)
             .setTitle(R.string.sync_clients_title)
             .setItems(clients.map { it.label }.toTypedArray()) { _, index ->
-                configure(activity, clients[index])
+                options(activity, clients[index])
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
-    fun configure(activity: Activity, client: SyncClient, onReady: (() -> Unit)? = null) {
+    fun options(activity: Activity, client: SyncClient, onReady: (() -> Unit)? = null) {
+        val items = mutableListOf<Pair<Int, () -> Unit>>()
+        fun website(label: Int, url: String) {
+            items.add(label to { openBrowser(url) })
+        }
+        fun transfer(label: Int, action: String) {
+            items.add(label to { WatchlistTransfer.start(activity, client, action) })
+        }
+        website(R.string.list_browser, when (client) {
+            SyncClient.ANI -> "https://anilist.co/login"
+            SyncClient.MAL -> "https://myanimelist.net/login.php"
+            SyncClient.SIMKL -> "https://simkl.com/"
+        })
+        if (client == SyncClient.SIMKL) transfer(R.string.list_export_csv, WatchlistTransfer.CSV)
+        transfer(R.string.list_export_xml, WatchlistTransfer.XML)
+        transfer(R.string.list_import_xml, WatchlistTransfer.IMPORT)
+        website(R.string.list_get_xml, "https://myanimelist.net/panel.php?go=export")
+        if (client != SyncClient.ANI) {
+            website(R.string.list_link_accounts, "https://simkl.com/apps/import/mal/")
+        }
+        transfer(R.string.list_clear, WatchlistTransfer.CLEAR)
+        items.add(R.string.list_client to { configure(activity, client, onReady) })
+        AlertDialog.Builder(activity, R.style.AlertDialogCustom)
+            .setTitle(activity.getString(R.string.list_manual, client.label))
+            .setItems(items.map { activity.getString(it.first) }.toTypedArray()) { _, i ->
+                items[i].second()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun configure(activity: Activity, client: SyncClient, onReady: (() -> Unit)? = null) {
         val panel = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             val pad = (20 * resources.displayMetrics.density).toInt()

@@ -14,7 +14,6 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.work.*
 import com.lagradost.cloudstream3.R
-import com.lagradost.cloudstream3.isEpisodeBased
 import com.lagradost.cloudstream3.ui.result.ResultEpisode
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.downloader.TransferPolicy
@@ -38,7 +37,8 @@ internal data class Transfer(
     val video: Boolean,
     val next: Int = 0,
     val sent: Int = 0,
-    val awaitingReceipt: Boolean = false
+    val awaitingReceipt: Boolean = false,
+    val provider: String? = null
 ) {
     fun save(path: File) {
         val atomic = AtomicFile(path)
@@ -63,7 +63,7 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
         private fun root(context: Context) = File(context.noBackupFilesDir, "telegram-jobs").apply { mkdirs() }
 
         internal fun enqueue(activity: Activity, episodes: List<ResultEpisode>, link: ExtractorLink?,
-                             title: String, uri: String?, video: Boolean) {
+                             title: String, uri: String?, video: Boolean, provider: String?) {
             val app = activity.applicationContext
             (activity as LifecycleOwner).lifecycleScope.launch {
                 try {
@@ -80,7 +80,7 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
                             .build()
                         // Provider headers and episode data do not belong in WorkManager's Data.
                         val path = File(root(app), request.id.toString())
-                        Transfer(owner, episodes, link, title, uri, video).save(path)
+                        Transfer(owner, episodes, link, title, uri, video, provider = provider).save(path)
                         try {
                             WorkManager.getInstance(app).enqueue(request).result.get()
                         } catch (e: Exception) {
@@ -174,9 +174,8 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
             dir.deleteRecursively()
             check(dir.mkdirs())
             val episode = job.episodes.getOrNull(index)
-            val title = if (episode != null && episode.tvType.isEpisodeBased())
-                "${episode.headerName} · S${episode.season ?: 1}E${episode.episode}"
-            else job.title
+            val title = TelegramCaption.title(job.title, episode)
+            val caption = TelegramSettings.caption(context, title, episode?.apiName ?: job.provider)
             val label = if (count > 1) "(${index + 1}/$count) $title" else title
             var sent = false
             try {
@@ -190,7 +189,7 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
                 progress(label, R.string.tg_uploading, 0, 0)
                 job.copy(awaitingReceipt = true).save(requestFile)
                 withTimeout(TimeUnit.HOURS.toMillis(5)) {
-                    TelegramUpload.send(td, job.account, source, title, job.video) { done, total ->
+                    TelegramUpload.send(td, job.account, source, caption, job.video) { done, total ->
                         progress(label, R.string.tg_uploading, done, total)
                     }
                 }

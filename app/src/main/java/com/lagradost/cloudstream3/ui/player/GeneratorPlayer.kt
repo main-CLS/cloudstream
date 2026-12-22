@@ -1,5 +1,8 @@
 package com.lagradost.cloudstream3.ui.player
 
+import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
+import com.lagradost.cloudstream3.utils.DOWNLOAD_HEADER_CACHE
+import com.lagradost.cloudstream3.utils.downloader.DownloadObjects
 import com.lagradost.cloudstream3.telegram.TransferPicker
 import com.lagradost.cloudstream3.telegram.TelegramSettings
 import android.animation.ValueAnimator
@@ -112,6 +115,7 @@ import com.lagradost.cloudstream3.utils.AppContextUtils.sortSubs
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream3.utils.Coroutines.runOnMainThread
 import com.lagradost.cloudstream3.utils.DataStoreHelper
+import com.lagradost.cloudstream3.syncproviders.OfflineWatchlist
 import com.lagradost.cloudstream3.utils.DataStoreHelper.getViewPos
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
@@ -1811,7 +1815,9 @@ class GeneratorPlayer : FullScreenPlayer() {
                             )
                         ) {
                             maxEpisodeSet = meta.episode
-                            sync.modifyMaxEpisode(meta.totalEpisodeIndex ?: meta.episode)
+                            val total = meta.totalEpisodeIndex ?: meta.episode
+                            sync.modifyMaxEpisode(total)
+                            OfflineWatchlist.record(meta.parentId, total, meta.season, meta.episode)
                         }
                     }
                 }
@@ -2502,7 +2508,11 @@ class GeneratorPlayer : FullScreenPlayer() {
             val links = viewModel.state.links.mapNotNull { it.first }
             val title = getPlayerVideoTitle().ifBlank { currentSelectedLink?.first?.name ?: "CloudStream" }
             TelegramSettings.open(host) {
-                TransferPicker.show(host, listOfNotNull(episode), links, title, offline?.toString())
+                val cachedProvider = (currentMeta as? ExtractorUri)?.parentId?.let { parentId ->
+                    getKey<DownloadObjects.DownloadHeaderCached>(DOWNLOAD_HEADER_CACHE, parentId.toString())?.apiName
+                }
+                TransferPicker.show(host, listOfNotNull(episode), links, title, offline?.toString(),
+                    episode?.apiName ?: cachedProvider)
             }
         }
         playerBinding?.downloadHeader?.setOnClickListener {

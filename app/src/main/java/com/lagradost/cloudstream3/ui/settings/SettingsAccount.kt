@@ -356,7 +356,7 @@ class SettingsAccount : BasePreferenceFragmentCompat(), BiometricCallback {
             try {
                 val client = SyncClient.forApi(api.idPrefix)
                 if (client != null && client.id.isEmpty()) {
-                    SyncClientSettings.configure(activity, client) { addAccount(activity, api) }
+                    SyncClientSettings.options(activity, client) { addAccount(activity, api) }
                     return
                 }
                 if (api.hasPin && (!api.hasOAuth2 || !isLayout(PHONE))) {

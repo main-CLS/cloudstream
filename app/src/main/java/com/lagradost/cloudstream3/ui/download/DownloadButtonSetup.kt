@@ -136,7 +136,7 @@ object DownloadButtonSetup {
                             val parent = getKey<DownloadObjects.DownloadHeaderCached>(
                                 DOWNLOAD_HEADER_CACHE, click.data.parentId.toString())
                             val title = listOfNotNull(parent?.name, name).distinct().joinToString(" · ")
-                            TransferPicker.show(host, emptyList(), emptyList(), title, file.path.toString())
+                            TransferPicker.show(host, emptyList(), emptyList(), title, file.path.toString(), parent?.apiName)
                         }
                     }
                 }

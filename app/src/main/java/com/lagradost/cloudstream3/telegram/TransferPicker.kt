@@ -53,6 +53,7 @@ internal object TransferPicker {
         sources: List<ExtractorLink>,
         title: String,
         localUri: String? = null,
+        provider: String? = null,
         download: ((List<ExtractorLink>) -> Unit)? = null
     ) {
         val scope = (activity as? LifecycleOwner)?.lifecycleScope ?: return
@@ -88,7 +89,7 @@ internal object TransferPicker {
                         val selected = options.getOrNull(which)
                         if (upload) {
                             TelegramSettings.chooseMode(activity) { video ->
-                                TelegramWorker.enqueue(activity, episodes, selected, title, localUri, video)
+                                TelegramWorker.enqueue(activity, episodes, selected, title, localUri, video, provider)
                             }
                         } else if (selected != null) {
                             download?.invoke(if (batch) links.filter { it.quality == selected.quality }

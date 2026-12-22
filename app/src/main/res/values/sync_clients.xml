@@ -1,7 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sync_clients_key" translatable="false">sync_client_ids</string>
-    <string name="sync_clients_title">Sync app setup</string>
+    <string name="sync_clients_title">Watchlist transfers and sync</string>
+    <string name="list_browser">Open website to sign in</string>
+    <string name="list_export_xml">Export anime bookmarks to MAL XML</string>
+    <string name="list_export_csv">Export bookmarks to Simkl CSV</string>
+    <string name="list_import_xml">Import MAL XML or XML.GZ to Library</string>
+    <string name="list_get_xml">Get XML from MyAnimeList</string>
+    <string name="list_link_accounts">Link MyAnimeList and Simkl on the web</string>
+    <string name="list_client">Automatic sync with a client ID</string>
+    <string name="list_imported_status">Imported · %1$s</string>
+    <string name="list_import_preview">Replace this profile’s imported list with %1$d anime? You can find them in Library → Local. Your bookmarks and playback positions stay unchanged.</string>
+    <string name="list_clear">Clear imported list</string>
+    <string name="list_clear_ask">Remove the imported list from this profile? Your bookmarks will stay unchanged.</string>
+    <string name="list_imported">Saved %1$d titles in Library → Local</string>
+    <string name="list_invalid">Unable to read the list. Choose a MyAnimeList anime XML or XML.GZ file up to 8 MB uncompressed.</string>
+    <string name="list_save_failed">Could not save the list. Check storage and try again.</string>
+    <string name="list_no_titles">No eligible bookmarks. XML requires a MyAnimeList ID from the extension. Simkl CSV can also use titles.</string>
+    <string name="list_open_import">Open import page</string>
+    <string name="list_saved">Saved %1$d of %2$d bookmarks. Duplicates and unsupported entries were skipped.\n\nSelect the saved file on %3$s to finish. Check matches and existing entries before confirming. Website sign-in does not connect CloudStream.</string>
+    <string name="list_manual">%1$s · Manual transfer</string>
+    <string name="list_profile_changed">Profile changed. Please try again.</string>
     <string name="sync_client_id">Public client ID</string>
     <string name="sync_client_help">Register your own %1$s app once. Use this redirect URL exactly and enter only its public client ID below.</string>
     <string name="sync_client_simkl">Register a Simkl AUTH V2 app for devices. Enter only its public client ID. You will approve access on Simkl using a code.</string>

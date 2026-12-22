@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream3
 
 import com.lagradost.cloudstream3.telegram.Transfer
+import com.lagradost.cloudstream3.telegram.TelegramCaption
 import com.lagradost.cloudstream3.telegram.TransferPicker
 import com.lagradost.cloudstream3.ui.result.ResultEpisode
 import com.lagradost.cloudstream3.ui.result.VideoWatchState
@@ -18,6 +19,17 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 
 class TransferPolicyTest {
+    @Test fun captionChangesOnlyProviderAndPreservesUnicode() {
+        val title = "Example · S2E8 · Example Returns"
+        assertEquals(title + "\nExample", TelegramCaption.format(title, "Example", "", true))
+        assertEquals(title + "\nCustom", TelegramCaption.format(title, "Example", " Custom ", true))
+        assertEquals(title, TelegramCaption.format(title, "Example", "Custom", false))
+        assertEquals(title, TelegramCaption.format(title, null, "Custom", true))
+        val long = TelegramCaption.format("🎬".repeat(700), "abc", "XY", true)
+        assertTrue(long.length <= 1024)
+        assertFalse(long.substringBefore('\n').last().isHighSurrogate())
+    }
+
     @Test fun exactBatchQualityNeverFallsBack() {
         val qualities = listOf(2160, 720, 480, 720)
         assertEquals(listOf(720, 720), TransferPolicy.matching(qualities, 720) { it })
@@ -46,6 +58,8 @@ class TransferPolicyTest {
     @Test fun restoreLargeSeriesAndOldDownloadQueue() = runBlocking {
         val first = ResultEpisode("Example", null, null, 1, 1, 1, "data", "provider", 1, 0,
             0, 0, null, null, false, TvType.TvSeries, 71, VideoWatchState.None)
+        assertEquals("Example · S1E1 · Pilot", TelegramCaption.title("Other", first.copy(name = "Pilot")))
+        assertEquals("Example", TelegramCaption.title("Other", first.copy(tvType = TvType.Movie)))
         val link = newExtractorLink("Test", "Mirror", "https://example.org/file", ExtractorLinkType.VIDEO) {
             quality = 1080
             headers = mapOf("test" to "value")
