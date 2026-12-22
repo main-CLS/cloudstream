@@ -206,8 +206,8 @@ object M3u8Helper2 {
                     return null
                 } catch (e: CancellationException) {
                     return null
-                } catch (t: Throwable) {
-                    delay(failDelay)
+                } catch (_: Exception) {
+                    if (i + 1 < tries) delay(failDelay)
                 }
             }
             return null
@@ -225,8 +225,8 @@ object M3u8Helper2 {
                     return null
                 } catch (e: CancellationException) {
                     return null
-                } catch (t: Throwable) {
-                    delay(failDelay)
+                } catch (_: Exception) {
+                    if (i + 1 < tries) delay(failDelay)
                 }
             }
             return null
@@ -239,8 +239,15 @@ object M3u8Helper2 {
 
             val tsResponse = app.get(ts.url, headers = headers, verify = false)
             val body = tsResponse.body
-            val tsData = body.bytes()
-            body.close()
+            val type = tsResponse.headers["Content-Type"]?.substringBefore(';')?.trim()?.lowercase()
+            if (tsResponse.code !in 200..299 || type in setOf("text/html", "application/json", "application/xhtml+xml")) {
+                body.close()
+                if (tsResponse.code == 403 || tsResponse.code == 404 || tsResponse.code == 410) {
+                    throw IllegalArgumentException("Segment unavailable")
+                }
+                throw ErrorLoadingException("Invalid segment response")
+            }
+            val tsData = try { body.bytes() } finally { body.close() }
             if (tsData.isEmpty()) throw ErrorLoadingException("no data")
 
             // Some sources respond with "error 404" or similar, this checks for small responses that

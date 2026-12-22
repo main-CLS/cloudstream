@@ -24,7 +24,9 @@ class M3u8HelperTest {
         server.createContext("/") { exchange ->
             val path = exchange.requestURI.path
             requestedPaths += path
+            if (path == "/html.ts") exchange.responseHeaders.add("Content-Type", "text/html; charset=UTF-8")
             val body = when (path) {
+                "/html.ts" -> "<html>error</html>".repeat(100).encodeToByteArray()
                 "/a/b/index.m3u8" -> playlist(key = null).encodeToByteArray()
                 "/a/b/encrypted.m3u8" -> playlist(key = "/keys/k.bin").encodeToByteArray()
                 "/a/b/seg0.ts", "/root/seg1.ts", "/proto/seg2.ts" -> segment
@@ -74,6 +76,18 @@ class M3u8HelperTest {
         for (index in 0 until data.size) {
             assertContentEquals(segment, data.resolveLink(index))
         }
+    }
+
+    @Test
+    fun rejectsErrorPagesAndMissingSegments() = runBlocking {
+        val stream = M3u8Helper2.hslLazy(
+            M3u8Helper.M3u8Stream("http://$host/a/b/index.m3u8"), requireAudio = true
+        )
+        for (name in listOf("html.ts", "missing.ts")) {
+            val invalid = stream.copy(allTsLinks = listOf(M3u8Helper2.TsLink("http://$host/$name", 1.0)))
+            kotlin.test.assertNull(invalid.resolveLinkSafe(0, tries = 2, failDelay = 1))
+        }
+        assertEquals(1, requestedPaths.count { it == "/missing.ts" })
     }
 
     @Test
