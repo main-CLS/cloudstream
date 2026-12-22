@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream3.ui.settings
 
+import com.lagradost.cloudstream3.telegram.TelegramTransfers
 import com.lagradost.cloudstream3.telegram.TelegramSettings
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -419,6 +420,10 @@ class SettingsAccount : BasePreferenceFragmentCompat(), BiometricCallback {
             true
         }
 
+        getPref(R.string.tg_transfers_key)?.setOnPreferenceClickListener {
+            activity?.let { TelegramTransfers.show(it) }
+            true
+        }
         getPref(R.string.tg_key)?.setOnPreferenceClickListener {
             activity?.let { TelegramSettings.open(it) }
             true

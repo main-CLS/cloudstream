@@ -53,4 +53,12 @@
     <string name="tg_show_source">Show extension name in captions</string>
     <string name="tg_source_alias">Replacement name (optional)</string>
     <string name="tg_caption_help">Files and videos go to Saved Messages with the original title. Leave the replacement blank to keep the extension name. Turn it off for title only.</string>
+    <string name="tg_transfers_key" translatable="false">telegram_transfers</string>
+    <string name="tg_transfers">Telegram uploads</string>
+    <string name="tg_empty">No recent uploads</string>
+    <string name="tg_waiting">Queued · waiting for a connection or a free slot</string>
+    <string name="tg_retrying">Waiting to retry</string>
+    <string name="tg_cancelled">Cancelled</string>
+    <string name="tg_source_failed">Could not download this source. Try another mirror or check free space.</string>
+    <string name="tg_start_failed">Could not start the upload. Reopen the app and try again.</string>
 </resources>

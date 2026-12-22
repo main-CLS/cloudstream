@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream3.ui.settings
 
+import com.lagradost.cloudstream3.telegram.TelegramTransfers
 import com.lagradost.cloudstream3.telegram.TelegramSettings
 import android.content.Context
 import androidx.activity.compose.LocalActivity
@@ -123,6 +124,10 @@ object SettingsAccountScreen : SearchableSettings, BiometricAuthenticator.Biomet
                     title = stringResource(R.string.tg_title),
                     icon = painterResource(R.drawable.ic_telegram_upload),
                     onClick = { activity?.let { TelegramSettings.open(it) } }
+                ) + Preference.PreferenceItem.TextPreference(
+                    title = stringResource(R.string.tg_transfers),
+                    icon = painterResource(R.drawable.ic_telegram_upload),
+                    onClick = { activity?.let { TelegramTransfers.show(it) } }
                 ) + Preference.PreferenceItem.SwitchPreference(
                     preference = settings.security.skipAccountSelection,
                     title = stringResource(R.string.skip_startup_account_select_pref),

@@ -86,6 +86,10 @@ internal object TelegramSettings {
             }
             is AuthorizationStateReady -> {
                 builder.setMessage(R.string.tg_connected)
+                panel.addView(Button(activity).apply {
+                    setText(R.string.tg_transfers)
+                    setOnClickListener { TelegramTransfers.show(activity) }
+                })
                 val group = RadioGroup(activity)
                 val options = listOf(activity.getString(R.string.tg_ask)) +
                     activity.resources.getStringArray(R.array.tg_modes)
