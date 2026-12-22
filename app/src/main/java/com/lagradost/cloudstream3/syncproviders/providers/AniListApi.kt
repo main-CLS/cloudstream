@@ -6,7 +6,7 @@ import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.ActorRole
 import com.lagradost.cloudstream3.APIHolder
-import com.lagradost.cloudstream3.BuildConfig
+import com.lagradost.cloudstream3.syncproviders.SyncClient
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.ErrorLoadingException
@@ -31,14 +31,13 @@ import com.lagradost.cloudstream3.utils.DataStoreHelper.toYear
 import com.lagradost.cloudstream3.utils.txt
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import java.net.URLEncoder
 import java.util.Locale
 
 class AniListApi : SyncAPI() {
     override var name = "AniList"
     override val idPrefix = "anilist"
 
-    private val key = BuildConfig.ANILIST_KEY
+    private val key get() = SyncClient.ANI.id
     override val redirectUrlIdentifier = "anilistlogin"
     override var requireLibraryRefresh = true
     override val hasOAuth2 = true
@@ -47,26 +46,28 @@ class AniListApi : SyncAPI() {
     override val createAccountUrl = "$mainUrl/signup"
     override val syncIdName = SyncIdName.Anilist
 
-    override fun loginRequest(): AuthLoginPage? =
-        AuthLoginPage("https://anilist.co/api/v2/oauth/authorize?client_id=$key&response_type=token")
+    override fun loginRequest(): AuthLoginPage? {
+        if (key.isEmpty()) return null
+        val state = generateCodeVerifier()
+        return AuthLoginPage(
+            "$mainUrl/api/v2/oauth/authorize?client_id=$key&response_type=token&state=$state",
+            state
+        )
+    }
 
     override suspend fun login(redirectUrl: String, payload: String?): AuthToken? {
-        val sanitizer = splitRedirectUrl(redirectUrl)
-        val token = AuthToken(
-            accessToken = sanitizer["access_token"]
-                ?: throw ErrorLoadingException("No access token"),
-            // refreshToken = sanitizer["refresh_token"],
-            accessTokenLifetime = APIHolder.unixTime + sanitizer["expires_in"]!!.toLong(),
+        if (!isValidRedirectUrl(redirectUrl) || payload.isNullOrBlank()) return null
+        val fields = splitRedirectUrl(redirectUrl)
+        if (fields["state"] != payload || "error" in fields) return null
+        val lifetime = fields["expires_in"]?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+        return AuthToken(
+            accessToken = fields["access_token"]?.takeIf { it.isNotBlank() } ?: return null,
+            accessTokenLifetime = APIHolder.unixTime + lifetime
         )
-        return token
     }
 
-    // https://docs.anilist.co/guide/auth/
-    override suspend fun refreshToken(token: AuthToken): AuthToken? {
-        // AniList access tokens are long-lived. They will remain valid for 1 year from the time they are issued.
-        // Refresh tokens are not currently supported. Once a token expires, you will need to re-authenticate your users.
-        return super.refreshToken(token)
-    }
+    // AniList requires a new authorization after the token expires.
+    override suspend fun refreshToken(token: AuthToken): AuthToken? = null
 
     override suspend fun user(token: AuthToken?): AuthUser? {
         val user = getUser(token ?: return null)
@@ -513,13 +514,8 @@ class AniListApi : SyncAPI() {
                 if (cache) "Cache-Control" to "max-stale=$MAX_STALE" else "Cache-Control" to "no-cache"
             ),
             cacheTime = 0,
-            data = mapOf(
-                "query" to URLEncoder.encode(
-                    q,
-                    "UTF-8"
-                )
-            ), // (if (vars == null) mapOf("query" to q) else mapOf("query" to q, "variables" to vars))
-            timeout = 5 // REASONABLE TIMEOUT
+            json = mapOf("query" to q),
+            timeout = 15
         ).text.replace("\\/", "/")
     }
 
@@ -639,17 +635,11 @@ class AniListApi : SyncAPI() {
     )
 
     private suspend fun getAniListAnimeListSmart(auth: AuthData): Array<Lists>? {
-        return if (requireLibraryRefresh) {
-            val list = getFullAniListList(auth)?.data?.mediaListCollection?.lists?.toTypedArray()
-            if (list != null) {
-                setKey(ANILIST_CACHED_LIST, auth.user.id.toString(), list)
-            }
-            list
-        } else {
-            getKey<Array<Lists>>(
-                ANILIST_CACHED_LIST,
-                auth.user.id.toString()
-            ) as? Array<Lists>
+        if (!requireLibraryRefresh) {
+            getKey<Array<Lists>>(ANILIST_CACHED_LIST, auth.user.id.toString())?.let { return it }
+        }
+        return getFullAniListList(auth)?.data?.mediaListCollection?.lists?.toTypedArray()?.also { list ->
+            setKey(ANILIST_CACHED_LIST, auth.user.id.toString(), list)
         }
     }
 

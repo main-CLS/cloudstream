@@ -26,6 +26,7 @@ import com.lagradost.cloudstream3.syncproviders.AuthPinData
 import com.lagradost.cloudstream3.syncproviders.AuthToken
 import com.lagradost.cloudstream3.syncproviders.AuthUser
 import com.lagradost.cloudstream3.syncproviders.SyncAPI
+import com.lagradost.cloudstream3.syncproviders.SyncClient
 import com.lagradost.cloudstream3.syncproviders.SyncIdName
 import com.lagradost.cloudstream3.ui.SyncWatchType
 import com.lagradost.cloudstream3.ui.library.ListSorting
@@ -49,12 +50,14 @@ import kotlin.time.Duration
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
 
+internal class SimklSlowDown : Exception()
+
 class SimklApi : SyncAPI() {
     override val name = "Simkl"
     override val idPrefix = "simkl"
 
     override val redirectUrlIdentifier = "simkl"
-    override val hasOAuth2 = true
+    override val hasOAuth2 get() = SyncClient.SIMKL.legacySimkl
     override val hasPin = true
     override var requireLibraryRefresh = true
     override val mainUrl = "https://api.simkl.com"
@@ -174,7 +177,14 @@ class SimklApi : SyncAPI() {
     }
 
     companion object {
-        private const val CLIENT_ID: String = BuildConfig.SIMKL_CLIENT_ID
+        private val CLIENT_ID get() = SyncClient.SIMKL.id
+        private const val APP_NAME = "cloudstream-maincls"
+        private val agent get() = mapOf("User-Agent" to "$APP_NAME/" + BuildConfig.VERSION_NAME)
+        private val clientParams get() = mapOf(
+            "client_id" to CLIENT_ID,
+            "app-name" to APP_NAME,
+            "app-version" to BuildConfig.VERSION_NAME
+        )
         private const val CLIENT_SECRET: String = BuildConfig.SIMKL_CLIENT_SECRET
         const val SIMKL_CACHED_LIST: String = "simkl_cached_list"
         const val SIMKL_CACHED_LIST_TIME: String = "simkl_cached_time"
@@ -272,13 +282,39 @@ class SimklApi : SyncAPI() {
             @Serializable
             data class User(
                 @JsonProperty("name") @SerialName("name") val name: String,
-                @JsonProperty("avatar") @SerialName("avatar") val avatar: String, // Url
+                @JsonProperty("avatar") @SerialName("avatar") val avatar: String? = null, // Url
             )
 
             @Serializable
             data class Account(
                 @JsonProperty("id") @SerialName("id") val id: Int,
             )
+        }
+
+        @Serializable
+        internal data class DeviceGrant(
+            @SerialName("device_code") @JsonProperty("device_code") val deviceCode: String,
+            @SerialName("user_code") @JsonProperty("user_code") val userCode: String,
+            @SerialName("verification_uri") @JsonProperty("verification_uri") val uri: String,
+            @SerialName("expires_in") @JsonProperty("expires_in") val expires: Int,
+            val interval: Int = 5
+        )
+
+        @Serializable
+        internal data class DeviceToken(
+            @SerialName("access_token") @JsonProperty("access_token") val access: String? = null,
+            @SerialName("refresh_token") @JsonProperty("refresh_token") val refresh: String? = null,
+            @SerialName("expires_in") @JsonProperty("expires_in") val lifetime: Long? = null,
+            val error: String? = null
+        ) {
+            fun asAuth(now: Long): AuthToken? {
+                if (error == "authorization_pending") return null
+                if (error == "slow_down") throw SimklSlowDown()
+                check(error == null && !access.isNullOrBlank() && !refresh.isNullOrBlank())
+                check(lifetime != null && lifetime > 0)
+                return AuthToken(accessToken = access, refreshToken = refresh,
+                    accessTokenLifetime = now + lifetime)
+            }
         }
 
         @Serializable
@@ -488,6 +524,7 @@ class SimklApi : SyncAPI() {
                                 shows = listOf(HistoryMediaObject(ids = ids)),
                                 movies = emptyList(),
                             ),
+                            params = clientParams,
                             headers = headers,
                         ).isSuccessful
                     } else {
@@ -508,6 +545,7 @@ class SimklApi : SyncAPI() {
                                     ),
                                     movies = emptyList(),
                                 ),
+                                params = clientParams,
                                 headers = headers,
                             ).isSuccessful
                         } ?: true
@@ -525,6 +563,7 @@ class SimklApi : SyncAPI() {
                                     ),
                                     movies = emptyList(),
                                 ),
+                                params = clientParams,
                                 headers = headers,
                             ).isSuccessful
                         } ?: true
@@ -551,6 +590,7 @@ class SimklApi : SyncAPI() {
                                         ),
                                         movies = emptyList(),
                                     ),
+                                    params = clientParams,
                                     headers = headers,
                                 ).isSuccessful
                             } else true
@@ -560,7 +600,7 @@ class SimklApi : SyncAPI() {
             }
         }
 
-        fun getHeaders(token: AuthToken): Map<String, String> = mapOf(
+        fun getHeaders(token: AuthToken): Map<String, String> = agent + mapOf(
             "Authorization" to "Bearer ${token.accessToken}",
             "simkl-api-key" to CLIENT_ID,
         )
@@ -599,7 +639,7 @@ class SimklApi : SyncAPI() {
             }
 
             debugPrint { "Requesting episodes from $url" }
-            return app.get(url, params = mapOf("client_id" to CLIENT_ID))
+            return app.get(url, params = clientParams, headers = agent)
                 .parsedSafe<Array<EpisodeMetadata>>()?.also {
                     val cacheTime =
                         if (hasEnded == true) SimklCache.CacheTimes.OneMonth.value else SimklCache.CacheTimes.ThirtyMinutes.value
@@ -836,7 +876,7 @@ class SimklApi : SyncAPI() {
     }
 
     private suspend fun getUser(token: AuthToken): SettingsResponse =
-        app.post("$mainUrl/users/settings", headers = getHeaders(token))
+        app.get("$mainUrl/users/settings", params = clientParams, headers = getHeaders(token), cacheTime = 0)
             .parsed<SettingsResponse>()
 
     /**
@@ -882,7 +922,7 @@ class SimklApi : SyncAPI() {
 
         val cachedObject = SimklCache.getMediaObject(idKey)
         val searchResult: MediaObject = cachedObject
-            ?: (searchByIds(realIds)?.firstOrNull()?.also { result ->
+            ?: (searchByIds(realIds, auth.token)?.firstOrNull()?.also { result ->
                 val cacheTime =
                     if (result.hasEnded()) SimklCache.CacheTimes.OneMonth.value else SimklCache.CacheTimes.ThirtyMinutes.value
                 SimklCache.setMediaObject(idKey, result, Duration.parse(cacheTime))
@@ -970,23 +1010,27 @@ class SimklApi : SyncAPI() {
     }
 
     /** See https://simkl.docs.apiary.io/#reference/search/id-lookup/get-items-by-id */
-    private suspend fun searchByIds(serviceMap: Map<SimklSyncServices, String>): Array<MediaObject>? {
+    private suspend fun searchByIds(serviceMap: Map<SimklSyncServices, String>, token: AuthToken): Array<MediaObject>? {
         if (serviceMap.isEmpty()) return emptyArray()
         return app.get(
             "$mainUrl/search/id",
-            params = mapOf("client_id" to CLIENT_ID) + serviceMap.map { (service, id) ->
+            headers = getHeaders(token),
+            params = clientParams + serviceMap.map { (service, id) ->
                 service.originalName to id
             }
         ).parsedSafe<Array<MediaObject>>()
     }
 
     override suspend fun search(auth: AuthData?, query: String): List<SyncAPI.SyncSearchResult>? {
+        if (CLIENT_ID.isEmpty() || (auth == null && !hasOAuth2)) return null
         return app.get(
-            "$mainUrl/search/", params = mapOf("client_id" to CLIENT_ID, "q" to query)
+            "$mainUrl/search/", params = clientParams + ("q" to query),
+            headers = auth?.token?.let { getHeaders(it) } ?: agent
         ).parsedSafe<Array<MediaObject>>()?.mapNotNull { it.toSyncSearchResult() }
     }
 
     override fun loginRequest(): AuthLoginPage? {
+        if (!hasOAuth2) return null
         val lastLoginState = BigInteger(130, SecureRandom()).toString(32)
         val url = "https://simkl.com/oauth/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=$APP_STRING://$redirectUrlIdentifier&state=$lastLoginState"
         return AuthLoginPage(
@@ -1005,13 +1049,15 @@ class SimklApi : SyncAPI() {
         // Can return null on no change.
         return app.get(
             "$mainUrl/sync/all-items/",
-            params = params,
+            params = clientParams + params,
+            cacheTime = 0,
             headers = getHeaders(auth.token),
         ).parsedSafe<AllItemsResponse>()
     }
 
     private suspend fun getActivities(token: AuthToken): ActivitiesResponse? {
-        return app.post("$mainUrl/sync/activities", headers = getHeaders(token)).parsedSafe<ActivitiesResponse>()
+        return app.get("$mainUrl/sync/activities", params = clientParams, headers = getHeaders(token),
+            cacheTime = 0).parsedSafe<ActivitiesResponse>()
     }
 
     private fun getSyncListCached(auth: AuthData): AllItemsResponse? {
@@ -1033,25 +1079,16 @@ class SimklApi : SyncAPI() {
             activities?.movies?.all,
         ).maxOf { getUnixTime(it) ?: -1 }
 
-        debugPrint { "Cache times: lastCacheUpdate=$lastCacheUpdate, lastRemoval=$lastRemoval, lastRealUpdate=$lastRealUpdate" }
-        val list = if (lastCacheUpdate == null || lastCacheUpdate < lastRemoval) {
-            debugPrint { "Full list update in ${this.name}." }
-            setKey(SIMKL_CACHED_LIST_TIME, userId, lastRemoval)
-            getSyncListSince(auth, null)
-        } else if (lastCacheUpdate < lastRealUpdate || lastCacheUpdate < lastScoreTime) {
-            debugPrint { "Partial list update in ${this.name}." }
-            setKey(SIMKL_CACHED_LIST_TIME, userId, lastCacheUpdate)
-            AllItemsResponse.merge(
-                getSyncListCached(auth),
-                getSyncListSince(auth, lastCacheUpdate),
-            )
-        } else {
-            debugPrint { "Cached list update in ${this.name}." }
-            getSyncListCached(auth)
-        }
-
-        debugPrint { "List sizes: movies=${list?.movies?.size}, shows=${list?.shows?.size}, anime=${list?.anime?.size}" }
+        // Keep the last successful snapshot on a failed or empty response.
+        val cached = getSyncListCached(auth)
+        val full = cached == null || lastCacheUpdate == null || lastCacheUpdate < lastRemoval
+        val latest = maxOf(lastRealUpdate, lastScoreTime, lastRemoval)
+        if (!full && activities != null && latest >= 0 && lastCacheUpdate >= latest) return cached
+        val update = getSyncListSince(auth, if (full || activities == null) null else lastCacheUpdate)
+            ?: return cached
+        val list = if (full || activities == null) update else AllItemsResponse.merge(cached, update)
         setKey(SIMKL_CACHED_LIST, userId, list)
+        if (latest > 0) setKey(SIMKL_CACHED_LIST_TIME, userId, latest)
         return list
     }
 
@@ -1093,7 +1130,28 @@ class SimklApi : SyncAPI() {
         return simklUrlRegex.find(url)?.groupValues?.get(1) ?: ""
     }
 
+    private suspend fun deviceToken(grant: Map<String, String>): AuthToken? {
+        val response = app.post("$mainUrl/oauth2/token", headers = agent,
+            data = grant + ("client_id" to CLIENT_ID))
+        return response.parsed<DeviceToken>().asAuth(APIHolder.unixTime)
+    }
+
+    override suspend fun refreshToken(token: AuthToken): AuthToken? {
+        val refresh = token.refreshToken?.takeIf { it.isNotBlank() } ?: return null
+        if (CLIENT_ID.isEmpty()) return null
+        return deviceToken(mapOf("grant_type" to "refresh_token", "refresh_token" to refresh))
+    }
+
     override suspend fun pinRequest(): AuthPinData? {
+        if (CLIENT_ID.isEmpty()) return null
+        if (!hasOAuth2) {
+            val grant = app.post("$mainUrl/oauth2/device", headers = agent, data = mapOf(
+                "client_id" to CLIENT_ID, "scope" to "media:read media:write"
+            )).parsedSafe<DeviceGrant>() ?: return null
+            if (grant.uri.trimEnd('/') != "https://simkl.com/pin" || grant.expires <= 0) return null
+            return AuthPinData(grant.deviceCode, grant.userCode, grant.uri, grant.expires,
+                grant.interval.coerceAtLeast(1))
+        }
         val pinAuthResp = app.get(
             "$mainUrl/oauth/pin?client_id=$CLIENT_ID&redirect_uri=$APP_STRING://$redirectUrlIdentifier"
         ).parsedSafe<PinAuthResponse>() ?: return null
@@ -1107,8 +1165,12 @@ class SimklApi : SyncAPI() {
     }
 
     override suspend fun login(payload: AuthPinData): AuthToken? {
+        if (!hasOAuth2) return deviceToken(mapOf(
+            "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+            "device_code" to payload.deviceCode
+        ))
         val pinAuthResp = app.get(
-            "$mainUrl/oauth/pin/${payload.userCode}?client_id=$CLIENT_ID"
+            "$mainUrl/oauth/pin/${payload.userCode}?client_id=$CLIENT_ID", cacheTime = 0
         ).parsedSafe<PinExchangeResponse>() ?: return null
         return AuthToken(
             accessToken = pinAuthResp.accessToken ?: return null,
@@ -1116,6 +1178,7 @@ class SimklApi : SyncAPI() {
     }
 
     override suspend fun login(redirectUrl: String, payload: String?): AuthToken? {
+        if (!hasOAuth2 || payload.isNullOrBlank() || !isValidRedirectUrl(redirectUrl)) return null
         val uri = redirectUrl.toUri()
         val state = uri.getQueryParameter("state")
         // Ensure consistent state

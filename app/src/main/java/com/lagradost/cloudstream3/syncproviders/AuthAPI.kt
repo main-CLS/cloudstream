@@ -7,7 +7,7 @@ import com.lagradost.cloudstream3.APIHolder.unixTime
 import com.lagradost.cloudstream3.APIHolder.unixTimeMS
 import com.lagradost.cloudstream3.base64Encode
 import com.lagradost.cloudstream3.splitUrlParameters
-import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.APP_STRING
+import java.net.URI
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -171,9 +171,10 @@ abstract class AuthAPI {
             get() = unixTimeMS
 
         fun splitRedirectUrl(redirectUrl: String): Map<String, String> {
-            return splitUrlParameters(
-                redirectUrl.replace(APP_STRING, "https").replace("/#", "?")
-            )
+            val uri = URI(redirectUrl)
+            // AniList uses a fragment, with or without a slash before '#'. MAL uses the query.
+            val fields = listOfNotNull(uri.rawQuery, uri.rawFragment).joinToString("&")
+            return splitUrlParameters("https://callback.invalid/?$fields")
         }
 
         fun generateCodeVerifier(): String {
@@ -190,7 +191,7 @@ abstract class AuthAPI {
     /** Is this url a valid redirect url for this service? */
     @Throws
     open fun isValidRedirectUrl(url: String): Boolean =
-        redirectUrlIdentifier != null && url.contains("/$redirectUrlIdentifier")
+        redirectUrlIdentifier?.let { SyncClient.matches(url, it) } == true
 
     /** OAuth2 login from a valid redirectUrl, and payload given in loginRequest */
     @Throws

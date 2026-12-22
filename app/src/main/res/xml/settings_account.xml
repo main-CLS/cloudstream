@@ -11,6 +11,11 @@
             android:title="@string/tg_title" />
 
         <Preference
+            android:icon="@drawable/baseline_sync_24"
+            android:key="@string/sync_clients_key"
+            android:title="@string/sync_clients_title" />
+
+        <Preference
             android:icon="@drawable/mal_logo"
             android:key="@string/mal_key" />
 

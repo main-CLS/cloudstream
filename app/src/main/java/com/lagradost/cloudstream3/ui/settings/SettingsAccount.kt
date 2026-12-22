@@ -5,7 +5,12 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
 import android.os.Bundle
-import android.os.CountDownTimer
+import android.os.SystemClock
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import com.lagradost.cloudstream3.syncproviders.SyncClient
+import com.lagradost.cloudstream3.syncproviders.providers.SimklSlowDown
+import kotlinx.coroutines.*
 import android.view.View
 import android.view.View.FOCUS_DOWN
 import android.view.inputmethod.EditorInfo
@@ -155,124 +160,80 @@ class SettingsAccount : BasePreferenceFragmentCompat(), BiometricCallback {
 
         @UiThread
         fun showPin(activity: Activity, api: AuthRepo) {
-            val binding: DeviceAuthBinding =
-                DeviceAuthBinding.inflate(activity.layoutInflater, null, false)
-
-            val builder =
-                AlertDialog.Builder(activity)
-                    .setView(binding.root)
-
-            builder.apply {
-                setNegativeButton(R.string.cancel) { _, _ -> }
-                if (api.hasOAuth2) {
-                    setPositiveButton(R.string.auth_locally) { _, _ ->
-                        api.openOAuth2PageWithToast()
-                    }
-                }
+            val scope = (activity as? LifecycleOwner)?.lifecycleScope ?: return
+            val binding = DeviceAuthBinding.inflate(activity.layoutInflater, null, false)
+            val builder = AlertDialog.Builder(activity, R.style.AlertDialogCustom)
+                .setView(binding.root)
+                .setNegativeButton(R.string.cancel, null)
+            if (api.hasOAuth2) {
+                builder.setPositiveButton(R.string.auth_locally) { _, _ -> api.openOAuth2PageWithToast() }
+            } else {
+                builder.setPositiveButton(R.string.sync_verify_device, null)
             }
-
-            val dialog = builder.create()
-
-            ioSafe {
-                val pinCodeData = try {
-                    api.pinRequest()
-                } catch (e: ErrorLoadingException) {
-                    if (e.message != null) {
-                        showToast(e.message)
-                        null
-                    } else {
-                        throw e
+            binding.deviceAuthMessage.setText(R.string.loading)
+            val dialog = builder.show()
+            val open = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            if (!api.hasOAuth2) open.isEnabled = false
+            val job = scope.launch {
+                try {
+                    val pin = withContext(Dispatchers.IO) { api.pinRequest() }
+                    if (pin == null) {
+                        if (api.hasOAuth2) api.openOAuth2PageWithToast()
+                        else showToast(R.string.sync_pin_failed)
+                        return@launch
                     }
-                } catch (t: Throwable) {
-                    logError(t)
-                    null
-                }
-                if (pinCodeData == null) {
-                    if (api.hasOAuth2) {
-                        showToast(R.string.device_pin_error_message)
-                        api.openOAuth2PageWithToast()
-                    } else {
-                        showToast(
-                            txt(
-                                R.string.authenticated_user_fail,
-                                api.name
-                            )
-                        )
+                    val deadline = SystemClock.elapsedRealtime() + pin.expiresIn * 1000L
+                    val link = if (!api.hasOAuth2 && api.idPrefix == "simkl")
+                        "https://simkl.com/pin?user_code=" + android.net.Uri.encode(pin.userCode)
+                    else pin.verificationUrl
+                    binding.devicePinCode.text = pin.userCode
+                    binding.deviceAuthMessage.setText(txt(R.string.device_pin_url_message, pin.verificationUrl))
+                    if (!api.hasOAuth2) {
+                        open.isEnabled = true
+                        open.setOnClickListener { openBrowser(link) }
                     }
-                    return@ioSafe
-                }
-
-                /*val logoBytes = ContextCompat.getDrawable(
-                    activity,
-                    R.drawable.cloud_2_solid
-                )?.toBitmapOrNull()?.let { bitmap ->
-                    val csLogo = ByteArrayOutputStream()
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, csLogo)
-                    csLogo.toByteArray()
-                }*/
-
-                val qrCodeImage = QRCode.ofRoundedSquares()
-                    .withColor(activity.colorFromAttribute(R.attr.textColor))
-                    .withBackgroundColor(activity.colorFromAttribute(R.attr.primaryBlackBackground))
-                    //.withLogo(logoBytes, 200.toPx, 200.toPx) //For later if logo needed anytime
-                    .build(pinCodeData.verificationUrl)
-                    .render().nativeImage() as Bitmap
-
-                activity.runOnUiThread {
-                    dialog.show()
-                    binding.apply {
-                        devicePinCode.setText(txt(pinCodeData.userCode))
-                        deviceAuthMessage.setText(
-                            txt(
-                                R.string.device_pin_url_message,
-                                pinCodeData.verificationUrl
-                            )
-                        )
-                        deviceAuthQrcode.loadImage(qrCodeImage)
+                    val color = activity.colorFromAttribute(R.attr.textColor)
+                    val background = activity.colorFromAttribute(R.attr.primaryBlackBackground)
+                    val bitmap = withContext(Dispatchers.Default) {
+                        QRCode.ofRoundedSquares().withColor(color).withBackgroundColor(background)
+                            .build(link).render().nativeImage() as Bitmap
                     }
-
-                    val expirationMillis =
-                        pinCodeData.expiresIn.times(1000).toLong()
-
-                    object : CountDownTimer(expirationMillis, 1000) {
-                        override fun onTick(millisUntilFinished: Long) {
-                            val secondsUntilFinished =
-                                millisUntilFinished.div(1000).toInt()
-
-                            binding.deviceAuthValidationCounter.setText(
-                                txt(
-                                    R.string.device_pin_counter_text,
-                                    secondsUntilFinished.div(60),
-                                    secondsUntilFinished.rem(60)
-                                )
-                            )
-
-                            ioSafe {
-                                if (secondsUntilFinished.rem(pinCodeData.interval) == 0 && api.login(
-                                        pinCodeData
-                                    )
-                                ) {
-                                    showToast(
-                                        txt(
-                                            R.string.authenticated_user,
-                                            api.name
-                                        )
-                                    )
-                                    dialog.dismissSafe(activity)
-                                    cancel()
+                    binding.deviceAuthQrcode.loadImage(bitmap)
+                    // Never overlap polls. Respect the server's minimum interval and back off on demand.
+                    var interval = pin.interval.coerceAtLeast(1) * 1000L
+                    var next = SystemClock.elapsedRealtime() + interval
+                    while (isActive) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now >= deadline) break
+                        val seconds = ((deadline - now + 999) / 1000).toInt()
+                        binding.deviceAuthValidationCounter.setText(txt(
+                            R.string.device_pin_counter_text, seconds / 60, seconds % 60))
+                        if (now >= next) {
+                            try {
+                                if (withContext(Dispatchers.IO) { api.login(pin) }) {
+                                    showToast(txt(R.string.authenticated_user, api.name))
+                                    return@launch
                                 }
+                            } catch (_: SimklSlowDown) {
+                                interval += 5000
+                            } catch (_: java.io.IOException) {
+                                interval = maxOf(interval, 10000L)
                             }
+                            next = SystemClock.elapsedRealtime() + interval
                         }
-
-                        override fun onFinish() {
-                            showToast(R.string.device_pin_expired_message)
-                            dialog.dismissSafe(activity)
-                        }
-                    }.start()
+                        delay(1000)
+                    }
+                    showToast(R.string.device_pin_expired_message)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    showToast(R.string.sync_pin_failed)
+                } finally {
+                    dialog.dismissSafe(activity)
                 }
             }
+            dialog.setOnDismissListener { job.cancel() }
         }
-
 
         fun showAppLogin(activity: Activity, api: AuthRepo) {
             val binding: AddAccountInputBinding =
@@ -393,7 +354,12 @@ class SettingsAccount : BasePreferenceFragmentCompat(), BiometricCallback {
         @UiThread
         fun addAccount(activity: Activity, api: AuthRepo) {
             try {
-                if (api.hasPin && !isLayout(PHONE)) {
+                val client = SyncClient.forApi(api.idPrefix)
+                if (client != null && client.id.isEmpty()) {
+                    SyncClientSettings.configure(activity, client) { addAccount(activity, api) }
+                    return
+                }
+                if (api.hasPin && (!api.hasOAuth2 || !isLayout(PHONE))) {
                     showPin(activity, api)
                 } else if (api.hasOAuth2) {
                     api.openOAuth2PageWithToast()
@@ -445,6 +411,11 @@ class SettingsAccount : BasePreferenceFragmentCompat(), BiometricCallback {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         hideKeyboard()
         setPreferencesFromResource(R.xml.settings_account, rootKey)
+
+        getPref(R.string.sync_clients_key)?.setOnPreferenceClickListener {
+            activity?.let { SyncClientSettings.show(it) }
+            true
+        }
 
         getPref(R.string.tg_key)?.setOnPreferenceClickListener {
             activity?.let { TelegramSettings.open(it) }

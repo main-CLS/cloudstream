@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_clients_key" translatable="false">sync_client_ids</string>
+    <string name="sync_clients_title">Sync app setup</string>
+    <string name="sync_client_id">Public client ID</string>
+    <string name="sync_client_help">Register your own %1$s app once. Use this redirect URL exactly and enter only its public client ID below.</string>
+    <string name="sync_client_simkl">Register a Simkl AUTH V2 app for devices. Enter only its public client ID. You will approve access on Simkl using a code.</string>
+    <string name="sync_client_mal">Select Android as the app type.</string>
+    <string name="sync_client_setup">Register app</string>
+    <string name="sync_client_copy">Copy redirect URL</string>
+    <string name="sync_client_invalid">Check the public client ID.</string>
+    <string name="sync_client_saved">Save</string>
+    <string name="sync_verify_device">Open Simkl</string>
+    <string name="sync_pin_failed">Sign-in stopped. Check your client ID and connection, then try again.</string>
+</resources>

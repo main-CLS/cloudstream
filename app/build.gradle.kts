@@ -63,6 +63,7 @@ val generateGitHash = tasks.register<GenerateGitHashTask>("generateGitHash") {
 
 android {
     @Suppress("UnstableApiUsage")
+    testBuildType = providers.gradleProperty("cloudstreamTestBuildType").orElse("debug").get()
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
@@ -77,6 +78,10 @@ android {
 
     androidComponents {
         onVariants { variant ->
+            // The fork uses its own signing certificate and can coexist with upstream.
+            if (variant.name == "stableRelease") {
+                variant.applicationId.set("com.lagradost.cloudstream3.maincls")
+            }
             variant.sources.assets?.addGeneratedSourceDirectory(
                 generateGitHash,
                 GenerateGitHashTask::outputDir
@@ -85,6 +90,17 @@ android {
     }
 
     signingConfigs {
+        System.getenv("CLOUDSTREAM_RELEASE_STORE")?.let { path ->
+            create("forkRelease") {
+                storeFile = file(path)
+                storePassword = file(requireNotNull(System.getenv("CLOUDSTREAM_PASSWORD_FILE"))).readText().trim()
+                keyAlias = System.getenv("CLOUDSTREAM_RELEASE_ALIAS") ?: "cloudstream-main-cls"
+                keyPassword = storePassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
         // We just use SIGNING_KEY_ALIAS here since it won't change
         // so won't kill the configuration cache.
         if (System.getenv("SIGNING_KEY_ALIAS") != null) {
@@ -122,22 +138,22 @@ android {
         buildConfigField(
             "String",
             "SIMKL_CLIENT_ID",
-            "\"" + (System.getenv("SIMKL_CLIENT_ID") ?: localProperties["simkl.id"]) + "\""
+            "\"" + (System.getenv("SIMKL_CLIENT_ID") ?: localProperties["simkl.id"] ?: "") + "\""
         )
         buildConfigField(
             "String",
             "SIMKL_CLIENT_SECRET",
-            "\"" + (System.getenv("SIMKL_CLIENT_SECRET") ?: localProperties["simkl.secret"]) + "\""
+            "\"" + (System.getenv("SIMKL_CLIENT_SECRET") ?: localProperties["simkl.secret"] ?: "") + "\""
         )
         buildConfigField(
             "String",
             "MAL_KEY",
-            "\"" + (System.getenv("MAL_KEY") ?: localProperties["mal.key"]) + "\""
+            "\"" + (System.getenv("MAL_KEY") ?: localProperties["mal.key"] ?: "") + "\""
         )
         buildConfigField(
             "String",
             "ANILIST_KEY",
-            "\"" + (System.getenv("ANILIST_KEY") ?: localProperties["anilist.key"]) + "\""
+            "\"" + (System.getenv("ANILIST_KEY") ?: localProperties["anilist.key"] ?: "") + "\""
         )
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -165,6 +181,7 @@ android {
     flavorDimensions.add("state")
     productFlavors {
         create("stable") {
+            signingConfigs.findByName("forkRelease")?.let { signingConfig = it }
             dimension = "state"
         }
         create("prerelease") {

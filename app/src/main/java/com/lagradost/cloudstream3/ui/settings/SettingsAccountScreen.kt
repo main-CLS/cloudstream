@@ -113,6 +113,10 @@ object SettingsAccountScreen : SearchableSettings, BiometricAuthenticator.Biomet
                             }
                         })
                 } + Preference.PreferenceItem.TextPreference(
+                    title = stringResource(R.string.sync_clients_title),
+                    icon = painterResource(R.drawable.baseline_sync_24),
+                    onClick = { activity?.let { SyncClientSettings.show(it) } }
+                ) + Preference.PreferenceItem.TextPreference(
                     title = stringResource(R.string.tg_title),
                     icon = painterResource(R.drawable.ic_telegram_upload),
                     onClick = { activity?.let { TelegramSettings.open(it) } }

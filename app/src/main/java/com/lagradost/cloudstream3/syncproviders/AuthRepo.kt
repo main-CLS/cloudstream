@@ -8,6 +8,11 @@ import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.safe
 import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.NONE_ID
 import com.lagradost.cloudstream3.utils.txt
+import com.lagradost.cloudstream3.CloudStreamApp
+import com.lagradost.cloudstream3.utils.DataStoreHelper
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
 
 /** General-purpose repo */
 class PlainAuthRepo(api: AuthAPI) : AuthRepo(api)
@@ -28,26 +33,56 @@ abstract class AuthRepo(open val api: AuthAPI) {
 
     companion object {
         private val oauthPayload: MutableMap<String, String?> = mutableMapOf()
+        private val refreshLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    }
+
+    // Browser sign-in can outlive the Android process. Only temporary state and the PKCE
+    // verifier are saved, in app-private storage outside Android and CloudStream backups.
+    private fun pendingFile(): File? {
+        if (SyncClient.forApi(idPrefix) == null) return null
+        val root = CloudStreamApp.context?.noBackupFilesDir ?: return null
+        return File(root, "oauth-" + idPrefix + "-" + DataStoreHelper.currentAccount)
+    }
+
+    private fun rememberLogin(payload: String?) = synchronized(oauthPayload) {
+        val file = pendingFile()
+        if (file == null) oauthPayload[idPrefix] = payload
+        else if (payload != null) file.writeText(payload)
+    }
+
+    private fun consumeLogin(): String? = synchronized(oauthPayload) {
+        val file = pendingFile() ?: return@synchronized oauthPayload.remove(idPrefix)
+        if (!file.exists()) return@synchronized null
+        try {
+            if (System.currentTimeMillis() - file.lastModified() in 0L..900000L)
+                file.readText() else null
+        } finally {
+            file.delete()
+        }
     }
 
     @Throws
     protected suspend fun freshAuth(): AuthData? {
         val data = authData() ?: return null
-        if (data.token.isAccessTokenExpired()) {
-            val newToken = api.refreshToken(data.token) ?: return null
-            val newAuth = AuthData(user = data.user, token = newToken)
-            refreshUser(newAuth)
-            return newAuth
+        if (!data.token.isAccessTokenExpired()) return data
+        // SyncRepo instances share a provider. Only one may rotate a user's token at a time.
+        val profile = DataStoreHelper.currentAccount
+        val lock = refreshLocks.getOrPut(idPrefix) { Mutex() }
+        return lock.withLock {
+            val latest = authData() ?: return@withLock null
+            if (latest.user.id != data.user.id || profile != DataStoreHelper.currentAccount)
+                return@withLock null
+            if (!latest.token.isAccessTokenExpired()) return@withLock latest
+            val token = api.refreshToken(latest.token) ?: return@withLock null
+            if (profile != DataStoreHelper.currentAccount || authData() != latest) return@withLock null
+            latest.copy(token = token).also(::refreshUser)
         }
-        return data
     }
 
     @Throws
     fun openOAuth2Page(): Boolean {
         val page = api.loginRequest() ?: return false
-        synchronized(oauthPayload) {
-            oauthPayload.put(idPrefix, page.payload)
-        }
+        rememberLogin(page.payload)
         openBrowser(page.url)
         return true
     }
@@ -134,11 +169,14 @@ abstract class AuthRepo(open val api: AuthAPI) {
         )
 
         val currentAccounts = AccountManager.accounts(idPrefix)
-        if (currentAccounts.any { it.user.id == newAccount.user.id }) {
+        val existing = currentAccounts.firstOrNull { it.user.id == user.id }
+        if (existing != null && SyncClient.forApi(idPrefix) == null) {
             throw ErrorLoadingException("Already logged into this account")
         }
 
-        val newAccounts = currentAccounts + newAccount
+        // Re-authorizing an expired account replaces only its token and profile.
+        val newAccounts = if (existing == null) currentAccounts + newAccount else
+            currentAccounts.map { if (it.user.id == user.id) newAccount else it }.toTypedArray()
         AccountManager.updateAccounts(idPrefix, newAccounts)
         AccountManager.updateAccountsId(idPrefix, user.id)
         if (this is SyncRepo) {
@@ -159,10 +197,9 @@ abstract class AuthRepo(open val api: AuthAPI) {
 
     @Throws
     suspend fun login(redirectUrl: String): Boolean {
-        return setupLogin(
-            api.login(
-                redirectUrl,
-                synchronized(oauthPayload) { oauthPayload[api.idPrefix] }) ?: return false
-        )
+        if (!isValidRedirectUrl(redirectUrl)) return false
+        val payload = consumeLogin()
+        if (SyncClient.forApi(idPrefix) != null && payload == null) return false
+        return setupLogin(api.login(redirectUrl, payload) ?: return false)
     }
 }

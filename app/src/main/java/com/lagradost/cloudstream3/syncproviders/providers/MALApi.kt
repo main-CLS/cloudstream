@@ -3,7 +3,7 @@ package com.lagradost.cloudstream3.syncproviders.providers
 import androidx.annotation.StringRes
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.APIHolder
-import com.lagradost.cloudstream3.BuildConfig
+import com.lagradost.cloudstream3.syncproviders.SyncClient
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.R
@@ -37,7 +37,7 @@ class MALApi : SyncAPI() {
     override var name = "MAL"
     override val idPrefix = "mal"
 
-    private val key = BuildConfig.MAL_KEY
+    private val key get() = SyncClient.MAL.id
     private val apiUrl = "https://api.myanimelist.net"
     override val hasOAuth2 = true
     override val redirectUrlIdentifier: String? = "mallogin"
@@ -57,20 +57,21 @@ class MALApi : SyncAPI() {
 
     @Serializable
     data class Payload(
-        @JsonProperty("requestId") @SerialName("requestId") val requestId: Int,
+        @JsonProperty("requestId") @SerialName("requestId") val requestId: String,
         @JsonProperty("codeVerifier") @SerialName("codeVerifier") val codeVerifier: String,
     )
 
     override suspend fun login(redirectUrl: String, payload: String?): AuthToken? {
-        val payloadData = parseJson<Payload>(payload!!)
+        if (!isValidRedirectUrl(redirectUrl) || payload.isNullOrBlank() || key.isEmpty()) return null
+        val payloadData = parseJson<Payload>(payload)
         val sanitizer = splitRedirectUrl(redirectUrl)
-        val state = sanitizer["state"]!!
+        val state = sanitizer["state"] ?: return null
 
         if (state != "RequestID${payloadData.requestId}") {
             return null
         }
 
-        val currentCode = sanitizer["code"]!!
+        val currentCode = sanitizer["code"]?.takeIf { it.isNotBlank() } ?: return null
 
         val token = app.post(
             "$mainUrl/v1/oauth2/token",
@@ -352,10 +353,11 @@ class MALApi : SyncAPI() {
     }
 
     override fun loginRequest(): AuthLoginPage? {
+        if (key.isEmpty()) return null
         val codeVerifier = generateCodeVerifier()
-        val requestId = ++requestIdCounter
+        val requestId = generateCodeVerifier().take(32)
         val codeChallenge = codeVerifier
-        val request = "$mainUrl/v1/oauth2/authorize?response_type=code&client_id=$key&code_challenge=$codeChallenge&state=RequestID$requestId"
+        val request = "$mainUrl/v1/oauth2/authorize?response_type=code&client_id=$key&code_challenge=$codeChallenge&code_challenge_method=plain&state=RequestID$requestId"
         return AuthLoginPage(
             url = request,
             payload = Payload(requestId, codeVerifier).toJson(),
@@ -363,12 +365,13 @@ class MALApi : SyncAPI() {
     }
 
     override suspend fun refreshToken(token: AuthToken): AuthToken? {
+        if (key.isEmpty() || token.refreshToken.isNullOrBlank()) return null
         val res = app.post(
             "$mainUrl/v1/oauth2/token",
             data = mapOf(
                 "client_id" to key,
                 "grant_type" to "refresh_token",
-                "refresh_token" to token.refreshToken!!,
+                "refresh_token" to token.refreshToken,
             )
         ).parsed<ResponseToken>()
         return AuthToken(
@@ -378,7 +381,6 @@ class MALApi : SyncAPI() {
         )
     }
 
-    private var requestIdCounter = 0
     private val allTitles = hashMapOf<Int, MalTitleHolder>()
 
     @Serializable
@@ -465,7 +467,7 @@ class MALApi : SyncAPI() {
 
     @Serializable
     data class Paging(
-        @JsonProperty("next") @SerialName("next") val next: String?,
+        @JsonProperty("next") @SerialName("next") val next: String? = null,
     )
 
     @Serializable
@@ -522,12 +524,11 @@ class MALApi : SyncAPI() {
     }
 
     private suspend fun getMalAnimeListSmart(auth: AuthData): Array<Data>? {
-        return if (requireLibraryRefresh) {
-            val list = getMalAnimeList(auth.token)
+        if (!requireLibraryRefresh) {
+            getKey<Array<Data>>(MAL_CACHED_LIST, auth.user.id.toString())?.let { return it }
+        }
+        return getMalAnimeList(auth.token).also { list ->
             setKey(MAL_CACHED_LIST, auth.user.id.toString(), list)
-            list
-        } else {
-            getKey<Array<Data>>(MAL_CACHED_LIST, auth.user.id.toString()) as? Array<Data>
         }
     }
 
@@ -538,9 +539,9 @@ class MALApi : SyncAPI() {
         while (true) {
             val data: MalList = getMalAnimeListSlice(token, offset)
             fullList.addAll(data.data)
-            offset =
-                data.paging.next?.let { offsetRegex.find(it)?.groupValues?.get(1)?.toInt() }
-                    ?: break
+            val next = data.paging.next?.let { offsetRegex.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+            if (next == null || next <= offset) break
+            offset = next
         }
         return fullList.toTypedArray()
     }
@@ -648,9 +649,9 @@ class MALApi : SyncAPI() {
     data class MalUser(
         @JsonProperty("id") @SerialName("id") val id: Int,
         @JsonProperty("name") @SerialName("name") val name: String,
-        @JsonProperty("location") @SerialName("location") val location: String,
-        @JsonProperty("joined_at") @SerialName("joined_at") val joinedAt: String,
-        @JsonProperty("picture") @SerialName("picture") val picture: String?,
+        @JsonProperty("location") @SerialName("location") val location: String? = null,
+        @JsonProperty("joined_at") @SerialName("joined_at") val joinedAt: String? = null,
+        @JsonProperty("picture") @SerialName("picture") val picture: String? = null,
     )
 
     @Serializable
