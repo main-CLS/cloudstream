@@ -1916,16 +1916,18 @@ object VideoDownloadManager {
             setKey(KEY_RESUME_IN_QUEUE, downloadQueueWrapper.id.toString(), downloadQueueWrapper)
 
             ioSafe {
-                if (downloadQueueWrapper.resumePackage != null) {
-                    downloadFromResume()
-                    // Load links if they are not already loaded
-                } else if (downloadQueueWrapper.downloadItem != null && downloadQueueWrapper.downloadItem.links.isNullOrEmpty()) {
-                    downloadEpisodeWithoutLinks()
-                } else if (downloadQueueWrapper.downloadItem?.links != null) {
-                    downloadEpisodeWithLinks(
-                        downloadQueueWrapper.downloadItem.links,
-                        downloadQueueWrapper.downloadItem.subs
-                    )
+                try {
+                    val item = downloadQueueWrapper.downloadItem
+                    when {
+                        downloadQueueWrapper.resumePackage != null -> downloadFromResume()
+                        item == null -> isFailed = true
+                        item.links.isNullOrEmpty() -> downloadEpisodeWithoutLinks()
+                        else -> downloadEpisodeWithLinks(item.links, item.subs)
+                    }
+                } catch (e: Exception) {
+                    if (!isCancelled) isFailed = true
+                    if (e is CancellationException) throw e
+                    logError(e)
                 }
             }
         }
@@ -2124,7 +2126,7 @@ object VideoDownloadManager {
             }
 
             // Profiles should always contain a download type
-            val profile = QualityDataHelper.getProfiles().first {
+            val profile = QualityDataHelper.getProfiles().firstOrNull {
                 it.types.contains(
                     QualityDataHelper.QualityProfileType.Download
                 )
@@ -2140,7 +2142,7 @@ object VideoDownloadManager {
             }
             val sortedLinks = matching.sortedBy { link ->
                 // Negative, because the highest priority should be first
-                -getLinkPriority(profile.id, link)
+                if (profile == null) 0 else -getLinkPriority(profile.id, link)
             }
 
             downloadEpisodeWithLinks(

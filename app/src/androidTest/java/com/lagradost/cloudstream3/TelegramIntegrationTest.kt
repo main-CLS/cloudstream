@@ -6,6 +6,12 @@ import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.withText
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkInfo
+import com.lagradost.cloudstream3.telegram.TelegramWorker
+import com.lagradost.cloudstream3.telegram.TelegramTransfers
+import com.lagradost.cloudstream3.telegram.Transfer
 import com.lagradost.cloudstream3.telegram.TransferPicker
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
@@ -37,6 +43,38 @@ class TelegramIntegrationTest {
             } finally {
                 client.close()
             }
+        }
+    }
+
+    @Test fun foregroundWorkerReportsMissingLoginInHistory() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+            val manager = WorkManager.getInstance(context)
+            val request = OneTimeWorkRequestBuilder<TelegramWorker>()
+                .addTag(TelegramWorker.TAG).addTag("title:Test transfer")
+                .setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            val root = java.io.File(context.noBackupFilesDir, "telegram-jobs").apply { mkdirs() }
+            val file = java.io.File(root, request.id.toString())
+            Transfer(-1L, emptyList(), null, "Test transfer", null, false).save(file)
+            manager.enqueue(request).result.get()
+            val result = runBlocking {
+                withTimeout(60000) {
+                    var info = manager.getWorkInfoById(request.id).get()!!
+                    while (!info.state.isFinished) {
+                        kotlinx.coroutines.delay(250)
+                        info = manager.getWorkInfoById(request.id).get()!!
+                    }
+                    info
+                }
+            }
+            assertEquals(WorkInfo.State.FAILED, result.state)
+            assertEquals(context.getString(R.string.tg_login_required), result.outputData.getString("message"))
+            assertFalse(file.exists())
+            scenario.onActivity { TelegramTransfers.show(it) }
+            onView(withText(R.string.tg_transfers)).inRoot(isDialog()).check(matches(isDisplayed()))
+            onView(withText("Test transfer")).check(matches(isDisplayed()))
+            pressBack()
         }
     }
 
