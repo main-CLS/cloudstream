@@ -4,6 +4,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import com.lagradost.cloudstream3.telegram.TransferPicker
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
@@ -71,8 +72,9 @@ class TelegramIntegrationTest {
             scenario.onActivity { activity ->
                 TelegramSettings.open(activity) { fail("Fresh install must require setup") }
             }
-            onView(withHint(R.string.tg_id)).check(matches(isDisplayed()))
-            onView(withHint(R.string.tg_hash)).check(matches(isDisplayed()))
+            // Session lookup runs on IO. Wait for the setup window before matching its fields.
+            onView(withHint(R.string.tg_id)).inRoot(isDialog()).check(matches(isDisplayed()))
+            onView(withHint(R.string.tg_hash)).inRoot(isDialog()).check(matches(isDisplayed()))
         }
     }
 }
