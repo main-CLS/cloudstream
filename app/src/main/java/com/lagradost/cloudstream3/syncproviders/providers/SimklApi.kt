@@ -57,7 +57,7 @@ class SimklApi : SyncAPI() {
     override val idPrefix = "simkl"
 
     override val redirectUrlIdentifier = "simkl"
-    override val hasOAuth2 get() = SyncClient.SIMKL.legacySimkl
+    override val hasOAuth2 get() = SyncClient.SIMKL.usesBundledClient
     override val hasPin = true
     override var requireLibraryRefresh = true
     override val mainUrl = "https://api.simkl.com"
@@ -610,6 +610,7 @@ class SimklApi : SyncAPI() {
             type: String?,
             episodes: Int?,
             hasEnded: Boolean?,
+            token: AuthToken? = null,
         ): Array<EpisodeMetadata>? {
             if (simklId == null) return null
             val cacheKey = "Episodes/$simklId"
@@ -639,7 +640,7 @@ class SimklApi : SyncAPI() {
             }
 
             debugPrint { "Requesting episodes from $url" }
-            return app.get(url, params = clientParams, headers = agent)
+            return app.get(url, params = clientParams, headers = token?.let { getHeaders(it) } ?: agent)
                 .parsedSafe<Array<EpisodeMetadata>>()?.also {
                     val cacheTime =
                         if (hasEnded == true) SimklCache.CacheTimes.OneMonth.value else SimklCache.CacheTimes.ThirtyMinutes.value
@@ -888,8 +889,8 @@ class SimklApi : SyncAPI() {
         private val totalEpisodeCount: Int?,
         private val hasEnded: Boolean?,
     ) {
-        suspend fun getEpisodes(): Array<EpisodeMetadata>? {
-            return getEpisodes(simklId, type, totalEpisodeCount, hasEnded)
+        suspend fun getEpisodes(token: AuthToken? = null): Array<EpisodeMetadata>? {
+            return getEpisodes(simklId, type, totalEpisodeCount, hasEnded, token)
         }
     }
 
@@ -935,13 +936,14 @@ class SimklApi : SyncAPI() {
             searchResult.hasEnded(),
         )
 
-        val foundItem = getSyncListSmart(auth)?.let { list ->
-            listOf(list.shows, list.anime, list.movies).flatten().firstOrNull { show ->
+        // A failed list request is not evidence that this title is absent.
+        val list = getSyncListSmart(auth) ?: return null
+        val foundItem = sequenceOf(list.shows, list.anime, list.movies).flatMap { it.asSequence() }
+            .firstOrNull { show ->
                 realIds.any { (database, id) ->
                     show.getIds().matchesId(database, id)
                 }
             }
-        }
 
         if (foundItem != null) {
             return SimklSyncStatus(
@@ -994,7 +996,7 @@ class SimklApi : SyncAPI() {
             .ids(MediaObject.Ids.fromMap(parsedId))
 
         // Get episodes only when required
-        val episodes = simklStatus?.episodeConstructor?.getEpisodes()
+        val episodes = simklStatus?.episodeConstructor?.getEpisodes(auth.token)
 
         // All episodes if marked as completed
         val watchedEpisodes =
@@ -1022,7 +1024,7 @@ class SimklApi : SyncAPI() {
     }
 
     override suspend fun search(auth: AuthData?, query: String): List<SyncAPI.SyncSearchResult>? {
-        if (CLIENT_ID.isEmpty() || (auth == null && !hasOAuth2)) return null
+        if (CLIENT_ID.isEmpty() || (auth == null && !SyncClient.SIMKL.legacySimkl)) return null
         return app.get(
             "$mainUrl/search/", params = clientParams + ("q" to query),
             headers = auth?.token?.let { getHeaders(it) } ?: agent
@@ -1031,6 +1033,7 @@ class SimklApi : SyncAPI() {
 
     override fun loginRequest(): AuthLoginPage? {
         if (!hasOAuth2) return null
+        if (!SyncClient.SIMKL.legacySimkl) return SimklBrowser.request(CLIENT_ID)
         val lastLoginState = BigInteger(130, SecureRandom()).toString(32)
         val url = "https://simkl.com/oauth/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=$APP_STRING://$redirectUrlIdentifier&state=$lastLoginState"
         return AuthLoginPage(
@@ -1130,7 +1133,7 @@ class SimklApi : SyncAPI() {
         return simklUrlRegex.find(url)?.groupValues?.get(1) ?: ""
     }
 
-    private suspend fun deviceToken(grant: Map<String, String>): AuthToken? {
+    private suspend fun v2Token(grant: Map<String, String>): AuthToken? {
         val response = app.post("$mainUrl/oauth2/token", headers = agent,
             data = grant + ("client_id" to CLIENT_ID))
         return response.parsed<DeviceToken>().asAuth(APIHolder.unixTime)
@@ -1139,12 +1142,12 @@ class SimklApi : SyncAPI() {
     override suspend fun refreshToken(token: AuthToken): AuthToken? {
         val refresh = token.refreshToken?.takeIf { it.isNotBlank() } ?: return null
         if (CLIENT_ID.isEmpty()) return null
-        return deviceToken(mapOf("grant_type" to "refresh_token", "refresh_token" to refresh))
+        return v2Token(mapOf("grant_type" to "refresh_token", "refresh_token" to refresh))
     }
 
     override suspend fun pinRequest(): AuthPinData? {
         if (CLIENT_ID.isEmpty()) return null
-        if (!hasOAuth2) {
+        if (!SyncClient.SIMKL.legacySimkl) {
             val grant = app.post("$mainUrl/oauth2/device", headers = agent, data = mapOf(
                 "client_id" to CLIENT_ID, "scope" to "media:read media:write"
             )).parsedSafe<DeviceGrant>() ?: return null
@@ -1165,7 +1168,8 @@ class SimklApi : SyncAPI() {
     }
 
     override suspend fun login(payload: AuthPinData): AuthToken? {
-        if (!hasOAuth2) return deviceToken(mapOf(
+        if (CLIENT_ID.isEmpty()) return null
+        if (!SyncClient.SIMKL.legacySimkl) return v2Token(mapOf(
             "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
             "device_code" to payload.deviceCode
         ))
@@ -1179,6 +1183,9 @@ class SimklApi : SyncAPI() {
 
     override suspend fun login(redirectUrl: String, payload: String?): AuthToken? {
         if (!hasOAuth2 || payload.isNullOrBlank() || !isValidRedirectUrl(redirectUrl)) return null
+        if (!SyncClient.SIMKL.legacySimkl) {
+            return v2Token(SimklBrowser.grant(redirectUrl, payload) ?: return null)
+        }
         val uri = redirectUrl.toUri()
         val state = uri.getQueryParameter("state")
         // Ensure consistent state

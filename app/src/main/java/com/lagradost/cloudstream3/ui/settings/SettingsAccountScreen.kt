@@ -21,6 +21,7 @@ import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.simklAp
 import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.subDlApi
 import com.lagradost.cloudstream3.syncproviders.PlainAuthRepo
 import com.lagradost.cloudstream3.syncproviders.SubtitleRepo
+import com.lagradost.cloudstream3.syncproviders.SyncClient
 import com.lagradost.cloudstream3.syncproviders.SyncRepo
 import com.lagradost.cloudstream3.ui.settings.SettingsAccount.Companion.addAccount
 import com.lagradost.cloudstream3.ui.settings.SettingsAccount.Companion.showLoginInfo
@@ -112,10 +113,12 @@ object SettingsAccountScreen : SearchableSettings, BiometricAuthenticator.Biomet
                                 addAccount(activity, api)
                             }
                         })
-                } + Preference.PreferenceItem.TextPreference(
-                    title = stringResource(R.string.sync_clients_title),
-                    icon = painterResource(R.drawable.baseline_sync_24),
-                    onClick = { activity?.let { SyncClientSettings.show(it) } }
+                } + listOfNotNull(
+                    if (SyncClient.needsSetup) Preference.PreferenceItem.TextPreference(
+                        title = stringResource(R.string.sync_clients_title),
+                        icon = painterResource(R.drawable.baseline_sync_24),
+                        onClick = { activity?.let { SyncClientSettings.show(it) } }
+                    ) else null
                 ) + Preference.PreferenceItem.TextPreference(
                     title = stringResource(R.string.tg_title),
                     icon = painterResource(R.drawable.ic_telegram_upload),

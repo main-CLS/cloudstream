@@ -356,7 +356,7 @@ class SettingsAccount : BasePreferenceFragmentCompat(), BiometricCallback {
             try {
                 val client = SyncClient.forApi(api.idPrefix)
                 if (client != null && client.id.isEmpty()) {
-                    SyncClientSettings.options(activity, client) { addAccount(activity, api) }
+                    SyncClientSettings.configure(activity, client) { addAccount(activity, api) }
                     return
                 }
                 if (api.hasPin && (!api.hasOAuth2 || !isLayout(PHONE))) {
@@ -412,7 +412,9 @@ class SettingsAccount : BasePreferenceFragmentCompat(), BiometricCallback {
         hideKeyboard()
         setPreferencesFromResource(R.xml.settings_account, rootKey)
 
-        getPref(R.string.sync_clients_key)?.setOnPreferenceClickListener {
+        getPref(R.string.sync_clients_key)?.apply {
+            isVisible = SyncClient.needsSetup
+        }?.setOnPreferenceClickListener {
             activity?.let { SyncClientSettings.show(it) }
             true
         }

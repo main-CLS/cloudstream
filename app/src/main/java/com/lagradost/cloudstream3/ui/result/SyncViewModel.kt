@@ -15,11 +15,26 @@ import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.kitsuAp
 import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.malApi
 import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.simklApi
 import com.lagradost.cloudstream3.syncproviders.SyncAPI
+import com.lagradost.cloudstream3.syncproviders.providers.SimklApi
 import com.lagradost.cloudstream3.ui.SyncWatchType
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream3.utils.SyncUtil
 import java.util.*
 
+
+/** Playback may advance a tracked entry. A NONE update can mean deletion on remote lists. */
+internal fun SyncAPI.AbstractSyncStatus.advancePlayback(episode: Int): SyncAPI.AbstractSyncStatus? {
+    val previous = watchedEpisodes ?: return null
+    if (episode <= previous || episode <= 0) return null
+    if (maxEpisodes?.let { it > 0 && episode > it } == true) return null
+    if (status == SyncWatchType.NONE) {
+        // Simkl already adds shows on first playback. Never submit a removal for an unknown entry.
+        if (this !is SimklApi.SimklSyncStatus || maxEpisodes == 0) return null
+        status = SyncWatchType.WATCHING
+    }
+    watchedEpisodes = episode
+    return this
+}
 
 data class CurrentSynced(
     val name: String,
@@ -193,13 +208,7 @@ class SyncViewModel : ViewModel() {
 
     fun modifyMaxEpisode(episodeNum: Int) {
         Log.i(TAG, "modifyMaxEpisode = $episodeNum")
-        modifyData { status ->
-            status.watchedEpisodes = maxOf(
-                episodeNum,
-                status.watchedEpisodes ?: return@modifyData null
-            )
-            status
-        }
+        modifyData { status -> status.advancePlayback(episodeNum) }
     }
 
     /// modifies the current sync data, return null if you don't want to change it

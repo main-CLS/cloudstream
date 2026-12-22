@@ -115,7 +115,6 @@ import com.lagradost.cloudstream3.utils.AppContextUtils.sortSubs
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream3.utils.Coroutines.runOnMainThread
 import com.lagradost.cloudstream3.utils.DataStoreHelper
-import com.lagradost.cloudstream3.syncproviders.OfflineWatchlist
 import com.lagradost.cloudstream3.utils.DataStoreHelper.getViewPos
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
@@ -1805,19 +1804,16 @@ class GeneratorPlayer : FullScreenPlayer() {
         var isOpVisible = false
         when (val meta = currentMeta) {
             is ResultEpisode -> {
-                if (percentage >= UPDATE_SYNC_PROGRESS_PERCENTAGE && (maxEpisodeSet
-                        ?: -1) < meta.episode
-                ) {
+                val syncEpisode = meta.totalEpisodeIndex ?: meta.episode
+                if (percentage >= UPDATE_SYNC_PROGRESS_PERCENTAGE && (maxEpisodeSet ?: -1) < syncEpisode) {
                     context?.let { ctx ->
                         val settingsManager = PreferenceManager.getDefaultSharedPreferences(ctx)
                         if (settingsManager.getBoolean(
                                 ctx.getString(R.string.episode_sync_enabled_key), true
                             )
                         ) {
-                            maxEpisodeSet = meta.episode
-                            val total = meta.totalEpisodeIndex ?: meta.episode
-                            sync.modifyMaxEpisode(total)
-                            OfflineWatchlist.record(meta.parentId, total, meta.season, meta.episode)
+                            maxEpisodeSet = syncEpisode
+                            sync.modifyMaxEpisode(syncEpisode)
                         }
                     }
                 }

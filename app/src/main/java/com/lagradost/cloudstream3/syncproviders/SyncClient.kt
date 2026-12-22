@@ -39,12 +39,17 @@ internal enum class SyncClient(
         prefs(context).edit().putString(prefix, value.ifEmpty { null }).apply()
     }
 
+    // Manual overrides from earlier releases may be PIN-only Simkl registrations.
+    val usesBundledClient: Boolean get() = valid(bundled.trim()) && id == bundled.trim()
+
     // Preserve the existing V1 browser/TV flow for builds that supply the original credentials.
-    val legacySimkl: Boolean get() = this == SIMKL && id.isNotEmpty() && id == bundled &&
+    val legacySimkl: Boolean get() = this == SIMKL && usesBundledClient &&
         BuildConfig.SIMKL_CLIENT_SECRET.isNotBlank() &&
         !BuildConfig.SIMKL_CLIENT_SECRET.equals("null", true)
 
     companion object {
+        val needsSetup: Boolean get() = entries.any { !it.usesBundledClient }
+
         const val SCHEME = "cloudstreamapp"
         const val FORK_SCHEME = "maincls"
         fun forApi(prefix: String) = entries.firstOrNull { it.prefix == prefix }
