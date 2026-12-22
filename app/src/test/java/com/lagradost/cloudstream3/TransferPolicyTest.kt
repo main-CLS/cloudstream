@@ -35,7 +35,8 @@ class TransferPolicyTest {
 
     @Test fun parallelQueueHasFiftySlotsAndReleasesOnCancellation() = runBlocking {
         val slots = com.lagradost.cloudstream3.utils.downloader.UploadSlots()
-        slots.resize(100)
+        // Cold-start default must work without touching the settings sliders.
+        assertEquals(0, slots.active)
         val started = AtomicInteger()
         val gate = CompletableDeferred<Unit>()
         val jobs = List(100) {
@@ -153,6 +154,37 @@ class TransferPolicyTest {
         assertEquals(1080, restored.selected?.quality)
         assertEquals("value", restored.selected?.headers?.get("test"))
         assertEquals(123L, restored.account)
+    }
+
+    @Test fun pickerRejectsDeadMirrorsAndBrokenPlaylists() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { call ->
+            val path = call.requestURI.path
+            val body = when (path) {
+                "/good.m3u8" -> "#EXTM3U\n#EXTINF:6,\nlive.ts\n"
+                "/dead.m3u8" -> "#EXTM3U\n#EXTINF:6,\nmissing.ts\n"
+                "/html" -> "<html>expired</html>"
+                "/missing.ts", "/removed" -> null
+                else -> "video bytes"
+            }?.toByteArray()
+            if (body == null || (path == "/plain" && call.requestHeaders.containsKey("Range"))) {
+                call.sendResponseHeaders(if (body == null) 404 else 403, -1)
+                call.close()
+            } else {
+                call.sendResponseHeaders(200, body.size.toLong())
+                call.responseBody.use { it.write(body) }
+            }
+        }
+        server.start()
+        try {
+            val links = listOf("removed", "html", "plain", "good.m3u8", "dead.m3u8").map { name ->
+                newExtractorLink("Test", name, "http://127.0.0.1:" + server.address.port + "/" + name,
+                    if (name.endsWith(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO) { quality = 720 }
+            }
+            assertEquals(listOf("plain", "good.m3u8"), TransferPicker.available(links).map { it.name })
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test fun fiftyConcurrentTransfersPreserveEachPayload() = runBlocking {

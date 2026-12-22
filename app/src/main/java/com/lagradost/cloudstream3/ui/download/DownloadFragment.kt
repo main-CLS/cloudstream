@@ -105,7 +105,9 @@ class DownloadFragment : BaseFragment<FragmentDownloadsBinding>(
             binding.downloadRoot.isVisible = !selected
             binding.telegramUploadList.isVisible = selected
             unbind?.invoke()
-            unbind = if (selected) TelegramTransfers.bind(viewLifecycleOwner, binding.telegramUploadList) else null
+            binding.clearUploadHistory.isGone = true
+            unbind = if (selected) TelegramTransfers.bind(viewLifecycleOwner,
+                binding.telegramUploadList, binding.clearUploadHistory) else null
         }
         tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab) = selectUploads(tab.position == 1)

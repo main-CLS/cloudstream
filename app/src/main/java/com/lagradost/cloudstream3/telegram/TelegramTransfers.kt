@@ -65,17 +65,21 @@ internal object TelegramTransfers {
 
     private fun WorkInfo.tag(key: String) = tags.firstOrNull { it.startsWith(key) }?.removePrefix(key)
 
-    fun bind(owner: LifecycleOwner, list: RecyclerView): () -> Unit {
+    fun bind(owner: LifecycleOwner, list: RecyclerView, clear: Button): () -> Unit {
         val context = list.context
         val work = WorkManager.getInstance(context).getWorkInfosByTagLiveData(TelegramWorker.TAG)
         val adapter = Rows()
         list.layoutManager = LinearLayoutManager(context)
         list.itemAnimator = null
         list.adapter = adapter
-        val observer = Observer<List<WorkInfo>> { jobs ->
+        val history = context.getSharedPreferences("telegram_display", android.content.Context.MODE_PRIVATE)
+        val key = "cleared_upload_ids"
+        fun render(jobs: List<WorkInfo>) {
+            val hidden = history.getStringSet(key, emptySet()).orEmpty()
             val ordered = jobs.sortedByDescending { it.tag("queued:")?.toLongOrNull() ?: 0L }
             val visible = ordered.filterNot { it.state.isFinished } +
-                ordered.filter { it.state.isFinished }.take(50)
+                ordered.filter { it.state.isFinished && it.id.toString() !in hidden }.take(50)
+            clear.visibility = if (visible.any { it.state.isFinished }) View.VISIBLE else View.GONE
             val rows = visible.map { job ->
                 val data = job.progress
                 val title = data.getString("title") ?: job.outputData.getString("title")
@@ -92,18 +96,40 @@ internal object TelegramTransfers {
             }
             adapter.submitList(rows.ifEmpty { listOf(Row(null, context.getString(R.string.tg_empty), "", false)) })
         }
+        val observer = Observer<List<WorkInfo>> { render(it) }
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+            if (changed == key) work.value?.let { render(it) }
+        }
+        clear.setOnClickListener {
+            // Only hide terminal jobs. A queued or running episode will still appear after delivery.
+            val finished = work.value.orEmpty().filter { it.state.isFinished }
+            history.edit().putStringSet(key, finished.map { it.id.toString() }.toSet()).apply()
+        }
+        val cleanup = object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                history.unregisterOnSharedPreferenceChangeListener(listener)
+            }
+        }
+        owner.lifecycle.addObserver(cleanup)
+        history.registerOnSharedPreferenceChangeListener(listener)
         work.observe(owner, observer)
-        return { work.removeObserver(observer) }
+        return {
+            owner.lifecycle.removeObserver(cleanup)
+            history.unregisterOnSharedPreferenceChangeListener(listener)
+            clear.setOnClickListener(null)
+            work.removeObserver(observer)
+        }
     }
 
     fun show(activity: Activity) {
         if (activity.isDestroyed || activity.isFinishing) return
         val owner = activity as? LifecycleOwner ?: return
         val list = RecyclerView(activity)
-        val unbind = bind(owner, list)
-        AlertDialog.Builder(activity, R.style.AlertDialogCustom)
+        val dialog = AlertDialog.Builder(activity, R.style.AlertDialogCustom)
             .setTitle(R.string.tg_transfers).setView(list)
-            .setPositiveButton(android.R.string.ok, null)
-            .setOnDismissListener { unbind() }.show()
+            .setNeutralButton(R.string.tg_clear_history, null)
+            .setPositiveButton(android.R.string.ok, null).show()
+        val unbind = bind(owner, list, dialog.getButton(AlertDialog.BUTTON_NEUTRAL))
+        dialog.setOnDismissListener { unbind() }
     }
 }

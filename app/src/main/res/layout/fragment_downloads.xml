@@ -25,6 +25,16 @@
         app:tabTextAppearance="@style/TabNoCaps"
         app:tabTextColor="?attr/textColor" />
 
+    <Button
+        android:id="@+id/clear_upload_history"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="end"
+        android:background="?attr/selectableItemBackground"
+        android:textColor="?attr/textColor"
+        android:text="@string/tg_clear_history"
+        android:visibility="gone" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/telegram_upload_list"
         android:layout_width="match_parent"

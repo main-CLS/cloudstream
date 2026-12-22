@@ -122,8 +122,20 @@ class TelegramIntegrationTest {
     }
 
     @Test fun transferControlsAndFirstRunSetup() {
+        val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        server.soTimeout = 60000
+        kotlin.concurrent.thread(isDaemon = true) {
+            server.use {
+                it.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (!reader.readLine().isNullOrEmpty()) Unit
+                    socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\n" +
+                        "Content-Length: 5\r\nConnection: close\r\n\r\nvideo").toByteArray())
+                }
+            }
+        }
         val sample = runBlocking {
-            newExtractorLink("test", "Test mirror", "https://example.org/sample.mp4",
+            newExtractorLink("test", "Test mirror", "http://127.0.0.1:" + server.localPort + "/sample.mp4",
                 ExtractorLinkType.VIDEO) { quality = 720 }
         }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
