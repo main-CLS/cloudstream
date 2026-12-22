@@ -68,6 +68,19 @@ class TelegramWorker(private val context: Context, params: WorkerParameters) :
 
         private fun root(context: Context) = File(context.noBackupFilesDir, "telegram-jobs").apply { mkdirs() }
 
+        internal fun cancel(context: Context, id: java.util.UUID) {
+            val app = context.applicationContext
+            val manager = WorkManager.getInstance(app)
+            queueScope.launch(Dispatchers.IO) {
+                runCatching {
+                    manager.cancelWorkById(id).result.get()
+                    if (manager.getWorkInfoById(id).get()?.state == WorkInfo.State.CANCELLED) {
+                        AtomicFile(File(root(app), id.toString())).delete()
+                    }
+                }
+            }
+        }
+
         internal fun enqueue(activity: Activity, episodes: List<ResultEpisode>, link: ExtractorLink?,
                              title: String, uri: String?, video: Boolean, provider: String?) {
             val app = activity.applicationContext

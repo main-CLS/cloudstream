@@ -1,13 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/download_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?attr/primaryGrayBackground"
     android:orientation="vertical"
     tools:context=".ui.download.DownloadFragment">
+
+    <com.google.android.material.tabs.TabLayout
+        android:id="@+id/transfer_tabs"
+        style="@style/Theme.Widget.Tabs"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:background="?attr/primaryGrayBackground"
+        android:paddingHorizontal="8dp"
+        app:tabMode="fixed"
+        app:tabGravity="fill"
+        app:tabIndicator="@drawable/indicator_background"
+        app:tabIndicatorColor="?attr/white"
+        app:tabIndicatorGravity="center"
+        app:tabIndicatorHeight="34dp"
+        app:tabSelectedTextColor="?attr/primaryBlackBackground"
+        app:tabTextAppearance="@style/TabNoCaps"
+        app:tabTextColor="?attr/textColor" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/telegram_upload_list"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingBottom="88dp"
+        android:background="?attr/primaryBlackBackground"
+        android:visibility="gone" />
+
+    <androidx.coordinatorlayout.widget.CoordinatorLayout
+        android:id="@+id/download_root"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
 
     <com.google.android.material.appbar.AppBarLayout
         android:layout_width="match_parent"
@@ -380,4 +412,5 @@
             android:textColor="?attr/textColor"
             app:icon="@drawable/ic_network_stream" />
     </LinearLayout>
-</androidx.coordinatorlayout.widget.CoordinatorLayout>
+    </androidx.coordinatorlayout.widget.CoordinatorLayout>
+</LinearLayout>

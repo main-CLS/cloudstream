@@ -1,82 +1,109 @@
 package com.lagradost.cloudstream3.telegram
 
 import android.app.Activity
+import android.view.ViewGroup
+import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.lagradost.cloudstream3.R
+import java.util.UUID
 
-/** Observe persisted work even after the picker is dismissed or the app is restarted. */
+/** The same persisted queue powers the Downloads tab, settings dialog and upload picker. */
 internal object TelegramTransfers {
-    fun show(activity: Activity) {
-        if (activity.isDestroyed || activity.isFinishing) return
-        val owner = activity as? LifecycleOwner ?: return
-        val manager = WorkManager.getInstance(activity)
-        val space = (16 * activity.resources.displayMetrics.density).toInt()
-        val list = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(space, space, space, space)
+    private data class Row(val id: UUID?, val title: String, val status: String,
+                           val active: Boolean, val percent: Int = -1)
+
+    private class Holder(val box: LinearLayout) : RecyclerView.ViewHolder(box) {
+        val title = TextView(box.context).apply { textSize = 16f }
+        val status = TextView(box.context).apply { textSize = 14f }
+        val bar = ProgressBar(box.context, null, android.R.attr.progressBarStyleHorizontal)
+        val cancel = Button(box.context).apply { setText(R.string.cancel) }
+
+        init {
+            val space = (16 * box.resources.displayMetrics.density).toInt()
+            box.layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            box.orientation = LinearLayout.VERTICAL
+            box.setPadding(space, space, space, space / 2)
+            box.addView(title)
+            box.addView(status)
+            box.addView(bar)
+            box.addView(cancel, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = android.view.Gravity.END })
         }
-        val dialog = AlertDialog.Builder(activity, R.style.AlertDialogCustom)
-            .setTitle(R.string.tg_transfers)
-            .setView(ScrollView(activity).apply { addView(list) })
-            .setPositiveButton(android.R.string.ok, null).create()
-        val work = manager.getWorkInfosByTagLiveData(TelegramWorker.TAG)
-        fun WorkInfo.tag(key: String) = tags.firstOrNull { it.startsWith(key) }?.removePrefix(key)
-        val rows = mutableMapOf<java.util.UUID, LinearLayout>()
+    }
+
+    private class Rows : ListAdapter<Row, Holder>(object : DiffUtil.ItemCallback<Row>() {
+        override fun areItemsTheSame(old: Row, new: Row) = old.id == new.id
+        override fun areContentsTheSame(old: Row, new: Row) = old == new
+    }) {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(LinearLayout(parent.context))
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val row = getItem(position)
+            holder.title.text = row.title
+            holder.status.text = row.status
+            holder.status.visibility = if (row.status.isEmpty()) View.GONE else View.VISIBLE
+            holder.bar.visibility = if (row.active) View.VISIBLE else View.GONE
+            holder.cancel.visibility = holder.bar.visibility
+            holder.bar.isIndeterminate = row.percent < 0
+            if (row.percent >= 0) holder.bar.progress = row.percent
+            holder.cancel.setOnClickListener {
+                row.id?.let { id -> TelegramWorker.cancel(it.context, id) }
+            }
+        }
+    }
+
+    private fun WorkInfo.tag(key: String) = tags.firstOrNull { it.startsWith(key) }?.removePrefix(key)
+
+    fun bind(owner: LifecycleOwner, list: RecyclerView): () -> Unit {
+        val context = list.context
+        val work = WorkManager.getInstance(context).getWorkInfosByTagLiveData(TelegramWorker.TAG)
+        val adapter = Rows()
+        list.layoutManager = LinearLayoutManager(context)
+        list.itemAnimator = null
+        list.adapter = adapter
         val observer = Observer<List<WorkInfo>> { jobs ->
             val ordered = jobs.sortedByDescending { it.tag("queued:")?.toLongOrNull() ?: 0L }
             val visible = ordered.filterNot { it.state.isFinished } +
-                ordered.filter { it.state.isFinished }.take(15)
-            if (visible.isEmpty()) {
-                list.removeAllViews()
-                list.addView(TextView(activity).apply { setText(R.string.tg_empty) })
-            } else if (rows.isEmpty()) list.removeAllViews()
-            rows.keys.retainAll(visible.map { it.id }.toSet())
-            for ((index, job) in visible.withIndex()) {
-                val row = rows.getOrPut(job.id) {
-                    LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(0, 0, 0, space)
-                        addView(TextView(activity).apply { textSize = 16f })
-                        addView(TextView(activity))
-                        addView(ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal))
-                        addView(Button(activity).apply {
-                            setText(R.string.cancel)
-                            setOnClickListener { manager.cancelWorkById(job.id) }
-                        })
-                    }
-                }
-                if (list.indexOfChild(row) != index) {
-                    list.removeView(row)
-                    list.addView(row, index)
-                }
-                val active = !job.state.isFinished
+                ordered.filter { it.state.isFinished }.take(50)
+            val rows = visible.map { job ->
                 val data = job.progress
-                (row.getChildAt(0) as TextView).text = data.getString("title") ?: job.tag("title:")
-                    ?: activity.getString(R.string.tg_title)
-                (row.getChildAt(1) as TextView).text = when (job.state) {
-                    WorkInfo.State.RUNNING -> data.getString("message") ?: activity.getString(R.string.tg_preparing)
-                    WorkInfo.State.SUCCEEDED -> activity.getString(R.string.tg_done)
-                    WorkInfo.State.FAILED -> job.outputData.getString("message") ?: activity.getString(R.string.tg_start_failed)
-                    WorkInfo.State.CANCELLED -> activity.getString(R.string.tg_cancelled)
-                    else -> activity.getString(if (job.runAttemptCount > 0) R.string.tg_retrying else R.string.tg_waiting)
+                val title = data.getString("title") ?: job.outputData.getString("title")
+                    ?: job.tag("title:") ?: context.getString(R.string.tg_title)
+                val message = when (job.state) {
+                    WorkInfo.State.RUNNING -> data.getString("message") ?: context.getString(R.string.tg_preparing)
+                    WorkInfo.State.SUCCEEDED -> context.getString(R.string.tg_done)
+                    WorkInfo.State.FAILED -> job.outputData.getString("message") ?: context.getString(R.string.tg_start_failed)
+                    WorkInfo.State.CANCELLED -> context.getString(R.string.tg_cancelled)
+                    else -> context.getString(if (job.runAttemptCount > 0) R.string.tg_retrying else R.string.tg_waiting)
                 }
-                val percent = if (job.state == WorkInfo.State.RUNNING) data.getInt("percent", -1) else -1
-                (row.getChildAt(2) as ProgressBar).apply {
-                    visibility = if (active) android.view.View.VISIBLE else android.view.View.GONE
-                    isIndeterminate = percent < 0
-                    if (percent >= 0) progress = percent
-                }
-                row.getChildAt(3).visibility = row.getChildAt(2).visibility
+                Row(job.id, title, message, !job.state.isFinished,
+                    if (job.state == WorkInfo.State.RUNNING) data.getInt("percent", -1) else -1)
             }
-            while (list.childCount > visible.size && visible.isNotEmpty()) list.removeViewAt(visible.size)
+            adapter.submitList(rows.ifEmpty { listOf(Row(null, context.getString(R.string.tg_empty), "", false)) })
         }
-        dialog.setOnDismissListener { work.removeObserver(observer) }
-        dialog.show()
         work.observe(owner, observer)
+        return { work.removeObserver(observer) }
+    }
+
+    fun show(activity: Activity) {
+        if (activity.isDestroyed || activity.isFinishing) return
+        val owner = activity as? LifecycleOwner ?: return
+        val list = RecyclerView(activity)
+        val unbind = bind(owner, list)
+        AlertDialog.Builder(activity, R.style.AlertDialogCustom)
+            .setTitle(R.string.tg_transfers).setView(list)
+            .setPositiveButton(android.R.string.ok, null)
+            .setOnDismissListener { unbind() }.show()
     }
 }

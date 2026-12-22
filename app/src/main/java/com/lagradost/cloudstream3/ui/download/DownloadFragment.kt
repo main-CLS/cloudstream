@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
 import android.os.Build
+import android.os.Bundle
+import com.google.android.material.tabs.TabLayout
+import com.lagradost.cloudstream3.telegram.TelegramTransfers
 import android.text.format.Formatter.formatShortFileSize
 import android.view.View
 import android.widget.LinearLayout
@@ -84,7 +87,33 @@ class DownloadFragment : BaseFragment<FragmentDownloadsBinding>(
         )
     }
 
-    override fun onBindingCreated(binding: FragmentDownloadsBinding) {
+    private var uploadsSelected = false
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("uploadsSelected", uploadsSelected)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onBindingCreated(binding: FragmentDownloadsBinding, savedInstanceState: Bundle?) {
+        uploadsSelected = savedInstanceState?.getBoolean("uploadsSelected") ?: uploadsSelected
+        val tabs = binding.transferTabs
+        tabs.addTab(tabs.newTab().setText(R.string.title_downloads))
+        tabs.addTab(tabs.newTab().setText(R.string.tg_uploads_tab))
+        var unbind: (() -> Unit)? = null
+        fun selectUploads(selected: Boolean) {
+            uploadsSelected = selected
+            binding.downloadRoot.isVisible = !selected
+            binding.telegramUploadList.isVisible = selected
+            unbind?.invoke()
+            unbind = if (selected) TelegramTransfers.bind(viewLifecycleOwner, binding.telegramUploadList) else null
+        }
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) = selectUploads(tab.position == 1)
+            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+            override fun onTabReselected(tab: TabLayout.Tab) = Unit
+        })
+        if (uploadsSelected) tabs.getTabAt(1)?.select()
+
         hideKeyboard()
         binding.downloadAppbar.setAppBarNoScrollFlagsOnTV()
         binding.downloadDeleteAppbar.setAppBarNoScrollFlagsOnTV()
@@ -183,6 +212,8 @@ class DownloadFragment : BaseFragment<FragmentDownloadsBinding>(
             val isMultiDeleteState = selection != null
             val adapter = binding.downloadList.adapter as? DownloadAdapter
             adapter?.setIsMultiDeleteState(isMultiDeleteState)
+            if (isMultiDeleteState) tabs.getTabAt(0)?.select()
+            tabs.isGone = isMultiDeleteState
             binding.downloadDeleteAppbar.isVisible = isMultiDeleteState
             binding.downloadAppbar.isGone = isMultiDeleteState
 
