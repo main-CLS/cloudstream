@@ -9,6 +9,7 @@ import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkInfo
+import com.lagradost.cloudstream3.telegram.TelegramDownload
 import com.lagradost.cloudstream3.telegram.TelegramWorker
 import com.lagradost.cloudstream3.telegram.TelegramTransfers
 import com.lagradost.cloudstream3.telegram.Transfer
@@ -26,6 +27,7 @@ import com.lagradost.cloudstream3.telegram.TelegramSettings
 import dev.g000sha256.tdl.TdlClient
 import dev.g000sha256.tdl.TdlResult
 import dev.g000sha256.tdl.dto.AuthorizationStateWaitTdlibParameters
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -43,6 +45,47 @@ class TelegramIntegrationTest {
             } finally {
                 client.close()
             }
+        }
+    }
+
+    @Test fun stagesVideoOnAndroidWhenServerDeniesRanges() = runBlocking {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = java.io.File(context.cacheDir, "staging-test").apply { mkdirs() }
+        val payload = ByteArray(200000) { (it % 127).toByte() }
+        val server = java.net.ServerSocket(0, 2, java.net.InetAddress.getByName("127.0.0.1"))
+        server.soTimeout = 20000
+        val responder = async(kotlinx.coroutines.Dispatchers.IO) {
+            repeat(2) {
+                server.accept().use { socket ->
+                    socket.soTimeout = 10000
+                    val reader = socket.getInputStream().bufferedReader()
+                    val headers = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+                    val out = socket.getOutputStream()
+                    if (headers.any { it.startsWith("Range:", ignoreCase = true) }) {
+                        out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    } else {
+                        out.write(("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\n" +
+                            "Content-Length: " + payload.size + "\r\n\r\n").toByteArray())
+                        out.write(payload)
+                    }
+                }
+            }
+        }
+        try {
+            val link = newExtractorLink("Test", "Mirror", "http://127.0.0.1:" + server.localPort + "/video",
+                ExtractorLinkType.VIDEO) { quality = 720 }
+            var reported = 0L
+            val output = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                TelegramDownload(context, 500000) { done, _ -> reported = done }
+                    .stage(dir, "Sample", link, null, 720, null)
+            }
+            responder.await()
+            assertEquals(payload.size.toLong(), reported)
+            assertArrayEquals(payload, output.readBytes())
+        } finally {
+            server.close()
+            responder.cancel()
+            dir.deleteRecursively()
         }
     }
 
