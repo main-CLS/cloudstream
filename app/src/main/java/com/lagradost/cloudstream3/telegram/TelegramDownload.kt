@@ -15,6 +15,9 @@ import com.lagradost.cloudstream3.utils.downloader.DownloadUtils.appendAndDontOv
 import com.lagradost.cloudstream3.utils.downloader.TransferPolicy
 import com.lagradost.cloudstream3.utils.downloader.VideoDownloadManager
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -33,23 +36,23 @@ internal class TelegramDownload(
 ) {
     private val connections = VideoDownloadManager.maxConcurrentConnections(context).coerceIn(1, 8)
 
-    private suspend fun links(episode: ResultEpisode, quality: Int): List<ExtractorLink> {
+    private companion object {
+        val pluginLoad = Mutex()
+    }
+
+    private suspend fun links(episode: ResultEpisode, emit: (ExtractorLink) -> Unit) {
         if (getApiFromNameNull(episode.apiName) == null && !PluginManager.isSafeMode()) {
-            if (!PluginManager.loadedOnlinePlugins)
-                PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins(context)
-            if (!PluginManager.loadedLocalPlugins)
-                PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_loadAllLocalPlugins(context, false)
+            pluginLoad.withLock {
+                if (!PluginManager.loadedOnlinePlugins)
+                    PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins(context)
+                if (!PluginManager.loadedLocalPlugins)
+                    PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_loadAllLocalPlugins(context, false)
+            }
         }
-        val links = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
         RepoLinkGenerator(listOf(episode)).generateLinks(
             clearCache = true, sourceTypes = LOADTYPE_INAPP_DOWNLOAD, offset = 0,
-            isCasting = false, callback = { it.first?.let(links::add) }, subtitleCallback = {}
+            isCasting = false, callback = { it.first?.let(emit) }, subtitleCallback = {}
         )
-        if (links.isEmpty()) throw IOException()
-        // Try exact direct mirrors before spending time probing unrelated HLS playlists.
-        val direct = links.filter { it.type == ExtractorLinkType.VIDEO && it.quality == quality }
-        val playlists = links.filter { it.type == ExtractorLinkType.M3U8 }
-        return direct + playlists
     }
 
     suspend fun stage(dir: File, title: String, first: ExtractorLink?, episode: ResultEpisode?,
@@ -59,7 +62,10 @@ internal class TelegramDownload(
             val target = File(dir, "$name.mp4")
             val input = context.contentResolver.openInputStream(uri.toUri()) ?: throw IOException()
             input.use {
-                target.outputStream().buffered().use { output ->
+                val size = runCatching { (it as? java.io.FileInputStream)?.channel?.size() }
+                    .getOrNull()?.takeIf { bytes -> bytes > 0 } ?: 0L
+                if (size > limit) throw FileTooLarge()
+                target.outputStream().buffered(128 * 1024).use { output ->
                     val buffer = ByteArray(128 * 1024)
                     var total = 0L
                     while (true) {
@@ -69,7 +75,7 @@ internal class TelegramDownload(
                         total += count
                         if (total > limit) throw FileTooLarge()
                         output.write(buffer, 0, count)
-                        progress(total, 0)
+                        progress(total, size)
                     }
                 }
             }
@@ -107,19 +113,42 @@ internal class TelegramDownload(
         }
         if (first != null) trySource(first)?.let { return it }
         if (episode != null) {
-            val refreshed = withTimeoutOrNull(60_000L) { links(episode, quality) } ?: throw IOException()
-            for (link in refreshed.filter { it.type == ExtractorLinkType.VIDEO }) {
-                if (first != null && link.url == first.url && link.headers == first.headers && last is FileTooLarge) continue
-                trySource(link)?.let { return it }
-            }
-            val playlists = refreshed.filter { it.type == ExtractorLinkType.M3U8 }
-            for (group in playlists.chunked(4)) {
-                val variants = TransferPicker.variants(group)
-                for (link in variants.filter { it.quality == quality }) {
-                    trySource(link)?.let { return it }
+            // A provider can keep searching for minutes after finding a usable mirror.
+            // Consume the first match immediately and retain late links only as fallbacks.
+            return coroutineScope {
+                val mirrors = Channel<ExtractorLink>(Channel.UNLIMITED)
+                val extractor = launch(Dispatchers.IO) {
+                    try {
+                        withTimeoutOrNull(60_000L) {
+                            links(episode) { link -> mirrors.trySend(link) }
+                        }
+                    } catch (e: Exception) {
+                        currentCoroutineContext().ensureActive()
+                    } finally {
+                        mirrors.close()
+                    }
+                }
+                var found = false
+                try {
+                    for (link in mirrors) {
+                        found = true
+                        val options = when (link.type) {
+                            ExtractorLinkType.VIDEO -> listOf(link)
+                            ExtractorLinkType.M3U8 -> TransferPicker.variants(listOf(link))
+                            else -> emptyList()
+                        }
+                        for (choice in options) {
+                            if (choice.quality != quality) continue
+                            if (last is FileTooLarge && choice.url == first?.url) continue
+                            trySource(choice)?.let { return@coroutineScope it }
+                        }
+                    }
+                    throw last ?: if (found) MissingQuality() else IOException()
+                } finally {
+                    extractor.cancel()
+                    mirrors.cancel()
                 }
             }
-            if (last == null) throw MissingQuality()
         }
         throw last ?: IOException()
     }

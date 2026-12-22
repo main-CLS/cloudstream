@@ -970,12 +970,9 @@ object VideoDownloadManager {
             // is the equivalent of [0..EOF] as we cant resume, nor can parallelize it
             downloadLength = contentLength
             LongArray(1) { 0 }
-        } else if (contentLength == null || contentLength < maximumSmallSize) {
-            if (contentLength != null) {
-                downloadLength = contentLength - startByte
-            }
-            // is the equivalent of [startByte..EOF] as we don't know the size we can only do one
-            // connection
+        } else if (contentLength < maximumSmallSize) {
+            downloadLength = contentLength - startByte
+            // A single ranged connection suffices for a small file.
             LongArray(1) { startByte }
         } else {
             downloadLength = contentLength - startByte

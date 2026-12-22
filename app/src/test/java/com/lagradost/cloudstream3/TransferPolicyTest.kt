@@ -155,6 +155,43 @@ class TransferPolicyTest {
         assertEquals(123L, restored.account)
     }
 
+    @Test fun fiftyConcurrentTransfersPreserveEachPayload() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 100)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        server.executor = pool
+        server.createContext("/") { call ->
+            val id = call.requestURI.path.drop(1).toInt()
+            val range = call.requestHeaders.getFirst("Range")
+            val size = 128 * 1024
+            val begin = range?.substringAfter("bytes=")?.substringBefore('-')?.toInt() ?: 0
+            val end = range?.substringAfter('-')?.toIntOrNull() ?: (size - 1)
+            if (range != null) call.responseHeaders.add("Content-Range", "bytes $begin-$end/$size")
+            val data = ByteArray(end - begin + 1) { (id + begin + it).toByte() }
+            call.sendResponseHeaders(if (range == null) 200 else 206, data.size.toLong())
+            call.responseBody.use { it.write(data) }
+        }
+        server.start()
+        try {
+            withTimeout(60000L) {
+                val base = "http://127.0.0.1:" + server.address.port
+                (1..50).map { id ->
+                    async(Dispatchers.IO) {
+                        val stream = VideoDownloadManager.streamLazy("$base/$id", emptyMap(), "", 0)
+                        val result = java.io.ByteArrayOutputStream()
+                        assertTrue(stream.resolveSafe(0, buffer = ByteArray(stream.bufferSize)) {
+                            result.write(it.bytes, 0, it.size.toInt())
+                        })
+                        assertArrayEquals(ByteArray(128 * 1024) { (id + it).toByte() }, result.toByteArray())
+                    }
+                }.awaitAll()
+            }
+            Unit
+        } finally {
+            server.stop(0)
+            pool.shutdownNow()
+        }
+    }
+
     @Test fun rangeDeniedFallsBackAndErrorPagesAreRejected() = runBlocking {
         val payload = ByteArray(128 * 1024) { it.toByte() }
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
