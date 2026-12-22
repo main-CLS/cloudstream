@@ -25,12 +25,24 @@
             android:title="@string/download_path_pref" />
 
         <SeekBarPreference
-            android:defaultValue="3"
+            android:defaultValue="6"
             android:icon="@drawable/arrow_or_edge_24px"
             android:key="@string/download_parallel_key"
-            android:max="10"
+            android:max="50"
             android:summary="@string/download_parallel_settings_des"
             android:title="@string/parallel_downloads"
+            app:adjustable="true"
+            app:min="1"
+            app:seekBarIncrement="1"
+            app:showSeekBarValue="true" />
+
+        <SeekBarPreference
+            android:defaultValue="6"
+            android:icon="@drawable/ic_telegram_upload"
+            android:key="@string/tg_parallel_key"
+            android:max="50"
+            android:summary="@string/tg_parallel_hint"
+            android:title="@string/tg_parallel"
             app:adjustable="true"
             app:min="1"
             app:seekBarIncrement="1"

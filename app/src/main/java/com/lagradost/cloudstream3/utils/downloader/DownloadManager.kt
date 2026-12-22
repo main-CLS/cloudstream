@@ -113,11 +113,14 @@ const val DOWNLOAD_CHANNEL_DESCRIPT = "The download notification channel"
 object VideoDownloadManager {
     fun maxConcurrentDownloads(context: Context): Int =
         PreferenceManager.getDefaultSharedPreferences(context)
-            ?.getInt(context.getString(R.string.download_parallel_key), 3) ?: 3
+            ?.getInt(context.getString(R.string.download_parallel_key), 6)?.coerceIn(1, 50) ?: 6
 
     internal fun maxConcurrentConnections(context: Context): Int =
-        PreferenceManager.getDefaultSharedPreferences(context)
-            ?.getInt(context.getString(R.string.download_concurrent_key), 3) ?: 3
+        TransferPolicy.connections(
+            PreferenceManager.getDefaultSharedPreferences(context)
+                ?.getInt(context.getString(R.string.download_concurrent_key), 3) ?: 3,
+            currentDownloads.value.size + TransferPolicy.uploadSlots.active
+        )
 
     private val _currentDownloads: MutableStateFlow<Set<Int>> = MutableStateFlow(emptySet())
     val currentDownloads: StateFlow<Set<Int>> = _currentDownloads

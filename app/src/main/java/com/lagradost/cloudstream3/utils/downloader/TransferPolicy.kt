@@ -1,6 +1,30 @@
 package com.lagradost.cloudstream3.utils.downloader
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+
+/** Shared across workers. A cancelled waiter never consumes a slot. */
+internal class UploadSlots {
+    private val used = MutableStateFlow(0)
+    val active get() = used.value
+
+    suspend fun <T> run(limit: () -> Int, block: suspend () -> T): T {
+        while (true) {
+            val count = used.first { it < limit().coerceIn(1, 50) }
+            if (used.compareAndSet(count, count + 1)) break
+        }
+        return try { block() } finally { used.update { it - 1 } }
+    }
+}
+
 internal object TransferPolicy {
+    val uploadSlots = UploadSlots()
+
+    // Bound each new transfer's reorder buffers, file descriptors and HTTP fan-out.
+    fun connections(requested: Int, active: Int) =
+        requested.coerceIn(1, 10).coerceAtMost((16 / active.coerceAtLeast(1)).coerceAtLeast(1))
+
     fun mediaResponse(type: String?): Boolean {
         val mime = type?.substringBefore(';')?.trim()?.lowercase()
         return mime !in setOf("text/html", "application/xhtml+xml", "application/json", "application/problem+json")

@@ -145,15 +145,17 @@ object DownloadQueueManager {
         }
     }
 
-    /** Start a real download from the first item in the queue */
-    fun popQueue(context: Context): VideoDownloadManager.EpisodeDownloadInstance? {
-        val first = queue.value.firstOrNull() ?: return null
-
-        remove(first.id)
-
-        val downloadInstance = VideoDownloadManager.EpisodeDownloadInstance(context, first)
-
-        return downloadInstance
+    /** Atomically claim a batch. A state-flow retry cannot start a second copy. */
+    fun takeQueued(context: Context, slots: Int): List<VideoDownloadManager.EpisodeDownloadInstance> {
+        if (slots <= 0) return emptyList()
+        while (true) {
+            val before = _queue.value
+            val count = minOf(slots, before.size)
+            if (count == 0) return emptyList()
+            if (_queue.compareAndSet(before, before.copyOfRange(count, before.size))) {
+                return before.take(count).map { VideoDownloadManager.EpisodeDownloadInstance(context, it) }
+            }
+        }
     }
 
     /** Marks the item as in queue for the download button */

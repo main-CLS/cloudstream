@@ -61,4 +61,12 @@
     <string name="tg_cancelled">Cancelled</string>
     <string name="tg_source_failed">Could not download this source. Try another mirror or check free space.</string>
     <string name="tg_start_failed">Could not start the upload. Reopen the app and try again.</string>
+    <string name="tg_parallel_key" translatable="false">telegram_parallel_key</string>
+    <string name="tg_parallel">Parallel Telegram uploads</string>
+    <string name="tg_parallel_hint">Up to 50 at once. Higher limits use more storage and can slow each transfer.</string>
+    <string name="tg_uploads_tab">Uploads</string>
+    <string name="tg_wait_slot">Waiting for an upload slot</string>
+    <string name="tg_processing">Preparing video for Telegram</string>
+    <string name="tg_resolving">Finding the selected quality</string>
+    <string name="tg_confirming">Waiting for Telegram to confirm delivery</string>
 </resources>

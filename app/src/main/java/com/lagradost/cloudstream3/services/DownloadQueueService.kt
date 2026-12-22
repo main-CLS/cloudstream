@@ -221,27 +221,20 @@ class DownloadQueueService : Service() {
                         queue.size
                     )
 
-                    // Cant start multiple downloads at once. If this is rerun it may start too many downloads.
-                    if (newDownloads > 0) {
-                        _downloadInstances.update { instances ->
-                            val downloadInstance = DownloadQueueManager.popQueue(context)
-                            if (downloadInstance != null) {
-                                downloadInstance.startDownload()
-                                instances + downloadInstance
-                            } else {
-                                instances
-                            }
-                        }
+                    val claimed = DownloadQueueManager.takeQueued(context, newDownloads)
+                    if (claimed.isNotEmpty()) {
+                        _downloadInstances.update { it + claimed }
+                        claimed.forEach { it.startDownload() }
                     }
 
                     // The downloads actually displayed to the user with a notification
                     val currentVisualDownloads =
-                        currentDownloads.size + newInstances.count {
+                        currentDownloads.size + (newInstances + claimed).count {
                             currentDownloads.contains(it.downloadQueueWrapper.id)
                                 .not()
                         }
                     // Just the queue
-                    val currentVisualQueue = queue.size
+                    val currentVisualQueue = DownloadQueueManager.queue.value.size
 
                     updateNotification(context, currentVisualDownloads, currentVisualQueue)
                 }
