@@ -25,8 +25,8 @@ internal object TelegramSettings {
     }
     private fun prefs(context: Context) = context.getSharedPreferences("telegram_display", Context.MODE_PRIVATE)
 
-    fun chooseMode(activity: Activity, send: (Boolean) -> Unit) {
-        when (prefs(activity).getInt(FORMAT, 0)) {
+    fun chooseMode(activity: Activity, ask: Boolean = false, send: (Boolean) -> Unit) {
+        when (if (ask) 0 else prefs(activity).getInt(FORMAT, 2)) {
             1 -> send(false)
             2 -> send(true)
             else -> AlertDialog.Builder(activity, R.style.AlertDialogCustom)
@@ -70,6 +70,10 @@ internal object TelegramSettings {
             isSaveEnabled = false
             panel.addView(this)
         }
+        panel.addView(Button(activity).apply {
+            setText(R.string.media_title)
+            setOnClickListener { MediaSettings.show(activity) }
+        })
         val secret = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         val number = InputType.TYPE_CLASS_NUMBER
         val submit: suspend () -> Unit
@@ -93,7 +97,7 @@ internal object TelegramSettings {
                 val group = RadioGroup(activity)
                 val options = listOf(activity.getString(R.string.tg_ask)) +
                     activity.resources.getStringArray(R.array.tg_modes)
-                val format = prefs(activity).getInt(FORMAT, 0)
+                val format = prefs(activity).getInt(FORMAT, 2)
                 options.forEachIndexed { index, title ->
                     group.addView(RadioButton(activity).apply {
                         id = android.view.View.generateViewId()

@@ -9,6 +9,10 @@ import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkInfo
+import com.lagradost.cloudstream3.telegram.MediaEngine
+import com.lagradost.cloudstream3.telegram.MediaSettings
+import com.lagradost.cloudstream3.telegram.MediaOptions
+import com.lagradost.cloudstream3.telegram.TelegramUpload
 import com.lagradost.cloudstream3.telegram.TelegramDownload
 import com.lagradost.cloudstream3.telegram.TelegramWorker
 import com.lagradost.cloudstream3.telegram.TelegramTransfers
@@ -36,6 +40,38 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TelegramIntegrationTest {
+    @Test fun nativeMediaAndDocumentPassThrough() = runBlocking {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext
+        val dir = java.io.File(app.cacheDir, "media-fixture").apply { mkdirs() }
+        val src = java.io.File(dir,"wrong.mp4")
+        val previous = MediaSettings.read(app)
+        try {
+            instrumentation.context.assets.open("synthetic.mkv").use { input ->
+                src.outputStream().use { input.copyTo(it) }
+            }
+            val saved = previous.copy(primary = "ja",secondary = "en",strict = true)
+            MediaSettings.save(app,saved)
+            assertEquals(saved,MediaSettings.read(app))
+            val options = MediaOptions()
+            val before = src.readBytes()
+            val raw = MediaEngine.prepare(app,src,options,false,src.length()) { _,_,_,_ -> }
+            assertEquals(src,raw.file)
+            val video = MediaEngine.prepare(app,src,options,true,1000000L) { _,_,_,_ -> }
+            assertEquals(listOf("hin","eng"),video.info!!.audio.map { it.language })
+            assertArrayEquals(before,src.readBytes())
+            val message = TelegramUpload.videoContent(video,dev.g000sha256.tdl.dto.FormattedText("Test",emptyArray()))
+            assertTrue(message.video.supportsStreaming)
+            assertEquals(128,message.video.width)
+            assertEquals(72,message.video.height)
+            assertNotNull(message.video.thumbnail)
+            Unit
+        } finally {
+            MediaSettings.save(app,previous)
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun nativeClientLoadsWithoutCredentials() = runBlocking {
         withTimeout(30000) {
             val client = TdlClient.create()
@@ -157,6 +193,12 @@ class TelegramIntegrationTest {
             onView(withText("720p · Test mirror")).check(matches(isDisplayed()))
             pressBack()
             scenario.onActivity { activity ->
+                val prefs = activity.getSharedPreferences("telegram_display", 0)
+                prefs.edit().remove("format").apply()
+                var defaultVideo = false
+                TelegramSettings.chooseMode(activity) { defaultVideo = it }
+                assertTrue(defaultVideo)
+                prefs.edit().putInt("format", 0).apply()
                 TelegramSettings.chooseMode(activity) { fail("Cancelling must not start an upload") }
             }
             onView(withText("File")).check(matches(isDisplayed()))

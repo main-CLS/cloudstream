@@ -1,0 +1,74 @@
+import java.security.MessageDigest
+import java.util.zip.*
+
+// Playback already uses NextLib. Never pickFirst two different FFmpeg ABIs.
+// Change equal-width SONAMEs, DT_NEEDED strings and the Java loadLibrary table
+// together. No code offsets, symbol names or ELF segment alignments change.
+abstract class PrepareMediaKit extends DefaultTask {
+    @OutputFile abstract RegularFileProperty getArchive()
+    @Internal abstract RegularFileProperty getCacheFile()
+    @Input abstract Property<Boolean> getOfflineBuild()
+
+    static String namespace(String text, boolean loader) {
+        for (String name : ['avutil','avcodec','avformat','avfilter','avdevice','swscale','swresample']) {
+            String replacement = 'cs' + name.substring(2)
+            if (loader) text = text.replace(name, replacement)
+            else for (String suffix : ['.so','_neon.so']) {
+                text = text.replace('lib'+name+suffix, 'lib'+replacement+suffix)
+            }
+        }
+        return text
+    }
+
+    static void rewrite(InputStream source, OutputStream output) {
+        new ZipInputStream(source).withCloseable { input ->
+            new ZipOutputStream(output).withCloseable { zip ->
+                zip.setLevel(1)
+                ZipEntry item
+                while ((item = input.nextEntry) != null) {
+                    String name = item.name
+                    zip.putNextEntry(new ZipEntry(namespace(name, false)).tap { time = 0L })
+                    boolean loader = name.endsWith('/NativeLoader.class')
+                    if (name == 'classes.jar') {
+                        def buffer = new ByteArrayOutputStream()
+                        rewrite(new ByteArrayInputStream(input.readAllBytes()), buffer)
+                        buffer.writeTo(zip)
+                    } else if (loader || name.endsWith('.so')) {
+                        String raw = new String(input.readAllBytes(), 'ISO-8859-1')
+                        zip.write(namespace(raw, loader).getBytes('ISO-8859-1'))
+                    } else input.transferTo(zip)
+                    zip.closeEntry()
+                }
+            }
+        }
+    }
+
+    @TaskAction void prepare() {
+        File cached = cacheFile.get().asFile
+        cached.parentFile.mkdirs()
+        if (!cached.exists()) {
+            if (offlineBuild.get()) throw new GradleException("Missing offline media kit: " + cached)
+            def url = new URI('https://github.com/vickyoo7/ffmpeg-kit-android/releases/download/v9.0.2/ffmpeg-kit-android-lts-9.0.2.aar')
+            File temp = File.createTempFile('kit', '.tmp', cached.parentFile)
+            try {
+                url.toURL().withInputStream { stream -> temp.withOutputStream { stream.transferTo(it) } }
+                java.nio.file.Files.move(temp.toPath(), cached.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally { temp.delete() }
+        }
+        def digest = MessageDigest.getInstance('SHA-256')
+        cached.withInputStream { new java.security.DigestInputStream(it,digest).transferTo(OutputStream.nullOutputStream()) }
+        if (digest.digest().encodeHex().toString() != '15ae22ba3a46a413d741bf446a912c4a07f55cc3a1498f71e9f8fe8c3f768490')
+            throw new GradleException("Invalid media kit checksum: " + cached)
+        cached.withInputStream { stream -> archive.get().asFile.withOutputStream { rewrite(stream, it) } }
+    }
+}
+
+def kit = tasks.register('prepareMediaKit', PrepareMediaKit) {
+    cacheFile.set(new File(gradle.gradleUserHomeDir, 'cloudstream-media/9.0.2.aar'))
+    offlineBuild.set(gradle.startParameter.offline)
+    archive.set(layout.buildDirectory.file('generated/media/media-kit.aar'))
+}
+dependencies {
+    implementation(files(kit))
+    implementation('com.arthenica:smart-exception-java:0.2.1')
+}

@@ -61,6 +61,7 @@ object DownloadObjects {
         @JsonProperty("links") @SerialName("links") val links: List<ExtractorLink>? = null,
         @JsonProperty("subs") @SerialName("subs") val subs: List<SubtitleData>? = null,
         @JsonProperty("requestedQuality") @SerialName("requestedQuality") val requestedQuality: Int? = null,
+        @JsonProperty("processing") @SerialName("processing") val processing: String? = null,
     ) {
         fun toWrapper(): DownloadQueueWrapper {
             return DownloadQueueWrapper(null, this)
@@ -135,6 +136,7 @@ object DownloadObjects {
         @JsonProperty("folder") @SerialName("folder") val folder: String?,
         @JsonProperty("ep") @SerialName("ep") val ep: DownloadEpisodeMetadata,
         @JsonProperty("links") @SerialName("links") val links: List<ExtractorLink>,
+        @JsonProperty("processing") @SerialName("processing") val processing: String? = null,
     )
 
     /** Metadata for a specific episode and how to display it. */

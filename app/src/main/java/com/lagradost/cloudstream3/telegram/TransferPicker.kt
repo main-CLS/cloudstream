@@ -43,11 +43,12 @@ internal object TransferPicker {
     }
 
     /** Check only the interactive choices. Background jobs already validate the actual transfer. */
-    suspend fun available(sources: List<ExtractorLink>): List<ExtractorLink> = coroutineScope {
-        variants(sources).map { link ->
+    suspend fun available(sources: List<ExtractorLink>, adaptive: Boolean = false): List<ExtractorLink> = coroutineScope {
+        variants(sources,adaptive).map { link ->
             async(Dispatchers.IO) {
                 try {
                     probes.withPermit {
+                        if (link.type == ExtractorLinkType.DASH) return@withPermit link
                         val media = if (link.type == ExtractorLinkType.M3U8) {
                             val response = app.get(link.url, headers = link.getAllHeaders(),
                                 timeout = 5L, verify = false)
@@ -70,9 +71,12 @@ internal object TransferPicker {
         }.awaitAll().filterNotNull()
     }
 
-    suspend fun variants(links: Collection<ExtractorLink>): List<ExtractorLink> = coroutineScope {
-        links.filter { it.type in LOADTYPE_INAPP_DOWNLOAD }.map { link ->
+    suspend fun variants(links: Collection<ExtractorLink>, adaptive: Boolean = false): List<ExtractorLink> = coroutineScope {
+        links.filter { it.type in LOADTYPE_INAPP_DOWNLOAD || (adaptive && it.type == ExtractorLinkType.DASH) }.map { link ->
             async(Dispatchers.IO) {
+                if (link.type == ExtractorLinkType.DASH) return@async try {
+                    probes.withPermit { AdaptiveMedia(link,Long.MAX_VALUE) { _,_ -> }.variants() }
+                } catch (_: Exception) { currentCoroutineContext().ensureActive(); emptyList() }
                 if (link.type != ExtractorLinkType.M3U8) return@async listOf(link)
                 try {
                     probes.withPermit {
@@ -83,11 +87,15 @@ internal object TransferPicker {
                             return@withPermit emptyList()
                         val master = HlsPlaylistParser.parse(link.url, text)
                             ?: return@withPermit listOf(link)
-                        master.variants.filter { it.isPlayableStandalone(master) }.map { variant ->
+                        master.variants.mapNotNull { variant ->
+                            if (variant.isTrickPlay()) return@mapNotNull null
+                            val side = if (adaptive) AdaptiveSelection.from(master,variant,link.extractorData) else null
+                            if (!variant.isPlayableStandalone(master) && side?.tracks?.any { it.audio } != true)
+                                return@mapNotNull null
                             newExtractorLink(link.source, link.name, variant.url.toString(), link.type) {
                                 referer = link.referer
                                 headers = link.headers
-                                extractorData = link.extractorData
+                                extractorData = side?.encode() ?: link.extractorData
                                 quality = variant.format.height.takeIf { it > 0 } ?: link.quality
                             }
                         }
@@ -117,7 +125,7 @@ internal object TransferPicker {
                     .setMessage(R.string.loading).setOnCancelListener { cancel() }.show()
             else null
             val links = try {
-                if (localUri == null) available(sources) else emptyList()
+                if (localUri == null) available(sources,download == null) else emptyList()
             } finally {
                 loading?.dismiss()
             }
@@ -134,7 +142,7 @@ internal object TransferPicker {
                     ?: activity.getString(R.string.tg_source_quality)
                 if (batch) quality else "$quality · ${link.name}"
             }.toTypedArray()
-            fun choose(upload: Boolean) {
+            fun choose(upload: Boolean, ask: Boolean = false) {
                 val heading = if (upload) R.string.tg_quality else R.string.download_quality_prompt
                 val dialog = AlertDialog.Builder(activity, R.style.AlertDialogCustom)
                     .setTitle(if (batch) activity.getString(R.string.tg_batch_quality,
@@ -142,7 +150,7 @@ internal object TransferPicker {
                     .setItems(labels) { _, which ->
                         val selected = options.getOrNull(which)
                         if (upload) {
-                            TelegramSettings.chooseMode(activity) { video ->
+                            TelegramSettings.chooseMode(activity, ask) { video ->
                                 TelegramWorker.enqueue(activity, episodes, selected, title, localUri, video, provider)
                             }
                         } else if (selected != null) {
@@ -154,7 +162,10 @@ internal object TransferPicker {
                     }
                     .setNegativeButton(R.string.cancel, null)
                 if (!upload) dialog.setNeutralButton(R.string.tg_upload) { _, _ ->
-                    TelegramSettings.open(activity) { choose(true) }
+                    TelegramSettings.open(activity) { show(activity,episodes,sources,title,localUri,provider) }
+                }
+                if (upload && !ask) dialog.setNeutralButton(R.string.tg_send_as) { _, _ ->
+                    choose(true, true)
                 }
                 dialog.show()
             }

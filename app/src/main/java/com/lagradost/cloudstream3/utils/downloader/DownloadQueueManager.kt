@@ -232,7 +232,11 @@ object DownloadQueueManager {
         // Do not queue completed files!
         if (isComplete) return@safe
 
-        if (add(downloadQueueWrapper)) {
+        val queued = downloadQueueWrapper.downloadItem?.let { item ->
+            downloadQueueWrapper.copy(downloadItem = item.copy(processing =
+                com.lagradost.cloudstream3.telegram.LocalMedia.snapshot(context)))
+        } ?: downloadQueueWrapper
+        if (add(queued)) {
             setQueueStatus(downloadQueueWrapper.id, VideoDownloadManager.DownloadType.IsPending)
             startQueueService(context)
         }

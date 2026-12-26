@@ -1825,6 +1825,10 @@ object VideoDownloadManager {
                         )
                     }
 
+                    if (connectionResult == DownloadStatus.Success && item.processing != null) {
+                        com.lagradost.cloudstream3.telegram.LocalMedia.copy(context,id,
+                            getFileName(context,item.ep),item.folder,item.processing)
+                    }
                     if (connectionResult.success) { // SUCCESS
                         isCompleted = true
                         break
@@ -1986,7 +1990,7 @@ object VideoDownloadManager {
                 val src = "$DOWNLOAD_NAVIGATE_TO/${downloadItem.resultId}"
 
                 // DOWNLOAD VIDEO
-                val info = DownloadItem(src, folder, meta, links)
+                val info = DownloadItem(src, folder, meta, links, downloadItem.processing)
 
                 this.downloadJob = ioSafe {
                     startDownload(info, null)

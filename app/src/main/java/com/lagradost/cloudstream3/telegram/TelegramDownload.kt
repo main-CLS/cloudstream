@@ -50,9 +50,16 @@ internal class TelegramDownload(
             }
         }
         RepoLinkGenerator(listOf(episode)).generateLinks(
-            clearCache = true, sourceTypes = LOADTYPE_INAPP_DOWNLOAD, offset = 0,
+            clearCache = true, sourceTypes = LOADTYPE_INAPP_DOWNLOAD + ExtractorLinkType.DASH, offset = 0,
             isCasting = false, callback = { it.first?.let(emit) }, subtitleCallback = {}
         )
+    }
+
+    suspend fun alternatives(episode: ResultEpisode): List<ExtractorLink> {
+        val found = java.util.concurrent.CopyOnWriteArrayList<ExtractorLink>()
+        try { withTimeoutOrNull(30000) { links(episode) { found.add(it) } } }
+        catch (_: Exception) { currentCoroutineContext().ensureActive() }
+        return found.toList()
     }
 
     suspend fun stage(dir: File, title: String, first: ExtractorLink?, episode: ResultEpisode?,
@@ -88,14 +95,20 @@ internal class TelegramDownload(
             try {
                 coroutineScope {
                     val verifier = launch {
-                        link.extractorData?.let { data ->
+                        val side = AdaptiveSelection.read(link)
+                        val verifier = if (side == null) link.extractorData else side.verifier
+                        verifier?.let { data ->
                             getApiFromNameNull(link.source)?.extractorVerifierJob(data)
                         }
                     }
                     try {
                         when (link.type) {
                             ExtractorLinkType.VIDEO -> direct(link, target)
-                            ExtractorLinkType.M3U8 -> hls(link, target)
+                            ExtractorLinkType.DASH -> AdaptiveMedia(link,limit,progress).dash(target)
+                            ExtractorLinkType.M3U8 -> {
+                                val tracks = AdaptiveSelection.read(link)?.tracks.orEmpty()
+                                if (!AdaptiveMedia(link,limit,progress).hls(target,tracks)) hls(link, target)
+                            }
                             else -> throw IOException()
                         }
                     } finally {
@@ -134,7 +147,7 @@ internal class TelegramDownload(
                         found = true
                         val options = when (link.type) {
                             ExtractorLinkType.VIDEO -> listOf(link)
-                            ExtractorLinkType.M3U8 -> TransferPicker.variants(listOf(link))
+                            ExtractorLinkType.M3U8, ExtractorLinkType.DASH -> TransferPicker.variants(listOf(link),true)
                             else -> emptyList()
                         }
                         for (choice in options) {

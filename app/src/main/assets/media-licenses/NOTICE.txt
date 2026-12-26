@@ -1,0 +1,3 @@
+FFmpegKit Android LTS 9.0.2 (LGPLv3), with namespaced shared library filenames for coexistence with NextLib.
+Source, dependencies and build instructions: https://github.com/vickyoo7/ffmpeg-kit-android/tree/v9.0.2
+The exact transformation and archive checksum are in app/media.gradle. Rebuild with :app:assembleStableDebug to relink modified libraries.

@@ -231,6 +231,8 @@ android {
     namespace = "com.lagradost.cloudstream3"
 }
 
+apply(from = "media.gradle")
+
 dependencies {
     // Testing
     testImplementation(libs.junit)

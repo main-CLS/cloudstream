@@ -1336,7 +1336,9 @@ class ResultViewModel2 : ViewModel() {
         val host = activity ?: return
         fun resolve() {
             // Signed media URLs can expire sooner than the player cache.
-            loadLinks(first, isVisible = true, sourceTypes = LOADTYPE_INAPP_DOWNLOAD, clearCache = true) { result ->
+            loadLinks(first, isVisible = true, sourceTypes = if (telegram)
+                LOADTYPE_INAPP_DOWNLOAD + com.lagradost.cloudstream3.utils.ExtractorLinkType.DASH
+                else LOADTYPE_INAPP_DOWNLOAD, clearCache = true) { result ->
                 main {
                     if (host.isFinishing || host.isDestroyed || response !== currentResponse) return@main
                     TransferPicker.show(host, episodes, result.links, response.name,

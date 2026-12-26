@@ -19,7 +19,7 @@ import java.util.UUID
 /** The same persisted queue powers the Downloads tab, settings dialog and upload picker. */
 internal object TelegramTransfers {
     private data class Row(val id: UUID?, val title: String, val status: String,
-                           val active: Boolean, val percent: Int = -1)
+                           val active: Boolean, val percent: Int = -1, val recoverable: Boolean = false)
 
     private class Holder(val box: LinearLayout) : RecyclerView.ViewHolder(box) {
         val title = TextView(box.context).apply { textSize = 16f }
@@ -54,11 +54,19 @@ internal object TelegramTransfers {
             holder.status.text = row.status
             holder.status.visibility = if (row.status.isEmpty()) View.GONE else View.VISIBLE
             holder.bar.visibility = if (row.active) View.VISIBLE else View.GONE
-            holder.cancel.visibility = holder.bar.visibility
+            holder.cancel.visibility = if (row.active || row.recoverable) View.VISIBLE else View.GONE
+            holder.cancel.setText(if (row.active) R.string.cancel else R.string.media_recover)
             holder.bar.isIndeterminate = row.percent < 0
             if (row.percent >= 0) holder.bar.progress = row.percent
             holder.cancel.setOnClickListener {
-                row.id?.let { id -> TelegramWorker.cancel(it.context, id) }
+                row.id?.let { id ->
+                    if (row.active) TelegramWorker.cancel(it.context,id)
+                    else {
+                        var context = it.context
+                        while (context is android.content.ContextWrapper && context !is Activity) context = context.baseContext
+                        (context as? Activity)?.let { activity -> TelegramWorker.recover(activity,id) }
+                    }
+                }
             }
         }
     }
@@ -77,8 +85,9 @@ internal object TelegramTransfers {
         fun render(jobs: List<WorkInfo>) {
             val hidden = history.getStringSet(key, emptySet()).orEmpty()
             val ordered = jobs.sortedByDescending { it.tag("queued:")?.toLongOrNull() ?: 0L }
-            val visible = ordered.filterNot { it.state.isFinished } +
-                ordered.filter { it.state.isFinished && it.id.toString() !in hidden }.take(50)
+            val (paused,historyRows) = ordered.filter { it.state.isFinished && it.id.toString() !in hidden }
+                .partition { it.outputData.getBoolean("recoverable",false) }
+            val visible = ordered.filterNot { it.state.isFinished } + paused + historyRows.take(50)
             clear.visibility = if (visible.any { it.state.isFinished }) View.VISIBLE else View.GONE
             val rows = visible.map { job ->
                 val data = job.progress
@@ -92,7 +101,7 @@ internal object TelegramTransfers {
                     else -> context.getString(if (job.runAttemptCount > 0) R.string.tg_retrying else R.string.tg_waiting)
                 }
                 Row(job.id, title, message, !job.state.isFinished,
-                    if (job.state == WorkInfo.State.RUNNING) data.getInt("percent", -1) else -1)
+                    if (job.state == WorkInfo.State.RUNNING) data.getInt("percent", -1) else -1, job.outputData.getBoolean("recoverable",false))
             }
             adapter.submitList(rows.ifEmpty { listOf(Row(null, context.getString(R.string.tg_empty), "", false)) })
         }
@@ -103,6 +112,7 @@ internal object TelegramTransfers {
         clear.setOnClickListener {
             // Only hide terminal jobs. A queued or running episode will still appear after delivery.
             val finished = work.value.orEmpty().filter { it.state.isFinished }
+            finished.filter { it.outputData.getBoolean("recoverable",false) }.forEach { TelegramWorker.discard(context,it.id) }
             history.edit().putStringSet(key, finished.map { it.id.toString() }.toSet()).apply()
         }
         val cleanup = object : androidx.lifecycle.DefaultLifecycleObserver {
