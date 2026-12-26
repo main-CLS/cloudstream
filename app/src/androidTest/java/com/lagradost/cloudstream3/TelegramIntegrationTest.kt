@@ -40,6 +40,21 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TelegramIntegrationTest {
+    // Espresso does not track provider probes, TDLib session lookup or WorkManager LiveData.
+    // Wait on the test thread for the actual view, keeping the original visibility assertion.
+    private fun awaitView(matcher: org.hamcrest.Matcher<android.view.View>) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + 30_000L
+        while (true) {
+            try {
+                onView(matcher).check(matches(isDisplayed()))
+                return
+            } catch (missing: androidx.test.espresso.NoMatchingViewException) {
+                if (android.os.SystemClock.elapsedRealtime() >= deadline) throw missing
+                android.os.SystemClock.sleep(250)
+            }
+        }
+    }
+
     @Test fun nativeMediaAndDocumentPassThrough() = runBlocking {
         val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext
@@ -152,6 +167,7 @@ class TelegramIntegrationTest {
             assertFalse(file.exists())
             scenario.onActivity { TelegramTransfers.show(it) }
             onView(withText(R.string.tg_transfers)).inRoot(isDialog()).check(matches(isDisplayed()))
+            awaitView(withText("Test transfer"))
             onView(withText("Test transfer")).check(matches(isDisplayed()))
             pressBack()
         }
@@ -190,6 +206,7 @@ class TelegramIntegrationTest {
                 TransferPicker.show(activity, emptyList(), listOf(sample), "Sample",
                     download = { fail("Cancelling must not start a download") })
             }
+            awaitView(withText("720p · Test mirror"))
             onView(withText("720p · Test mirror")).check(matches(isDisplayed()))
             pressBack()
             scenario.onActivity { activity ->
@@ -208,6 +225,7 @@ class TelegramIntegrationTest {
                 TelegramSettings.open(activity) { fail("Fresh install must require setup") }
             }
             // Session lookup runs on IO. Wait for the setup window before matching its fields.
+            awaitView(withHint(R.string.tg_id))
             onView(withHint(R.string.tg_id)).inRoot(isDialog()).check(matches(isDisplayed()))
             onView(withHint(R.string.tg_hash)).inRoot(isDialog()).check(matches(isDisplayed()))
         }
